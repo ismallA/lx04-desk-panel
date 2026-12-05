@@ -1,0 +1,7 @@
+# 只有一个真正必需的可选依赖：
+#   sounddevice  —— 把 PCM 写进 BlackHole（Mac 虚拟声卡）
+# 不装也能跑，会退化成把裸 PCM 写到 stdout。
+sounddevice>=0.4.6
+
+# 开发/调试用
+# numpy        # sounddevice 的 RawOutputStream 不需要 numpy，留空

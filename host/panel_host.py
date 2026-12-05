@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""LX04 Desk Panel — Mac 端上位机。
+
+做三件事：
+  1. adb forward + 接收音箱的 PCM，写进 BlackHole（Mac 上就能当麦克风用）
+  2. 收到音箱点按 → `open -a <name>` 启动 Mac 应用
+  3. 定时拉 DeepSeek 余额，推给音箱显示
+
+调试：
+    python3 panel_host.py --no-audio --once        # 只跑控制通道，看 JSON 来回
+    python3 panel_host.py --dry-run                # 打印将要执行的 open 命令，不真开
+    python3 panel_host.py --log-level debug        # 打印每条收到的消息
+"""
+
+import argparse
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from typing import Optional
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import apps
+import quota
+from audio_out import Speaker
+
+AUDIO_PORT = 17890
+CTRL_PORT = 17891
+
+
+def log(msg: str) -> None:
+    # 一律走 stderr：--audio-stdout 时 stdout 是裸 PCM，混进日志会毁掉音频流
+    print("[host] " + msg, file=sys.stderr, flush=True)
+
+
+class Host:
+    def __init__(self, args):
+        self.args = args
+        self.adb = args.adb
+        self.serial = args.serial
+        self.dry_run = args.dry_run
+        self.level = args.log_level
+
+        self.ctrl_sock: Optional[socket.socket] = None
+        self.ctrl_lock = threading.Lock()
+        self.stop_event = threading.Event()
+
+    # ---------- adb ----------
+
+    def adb_run(self, *cmd, check=True):
+        full = [self.adb]
+        if self.serial:
+            full += ["-s", self.serial]
+        full += list(cmd)
+        r = subprocess.run(full, capture_output=True, text=True)
+        if check and r.returncode != 0:
+            raise RuntimeError("adb %s 失败: %s" % (" ".join(cmd), r.stderr.strip()))
+        return r.stdout.strip()
+
+    def setup_forward(self) -> None:
+        if self.args.skip_adb:
+            log("跳过 adb forward（--skip-adb），假定端口已就绪")
+            return
+        for port in (AUDIO_PORT, CTRL_PORT):
+            out = self.adb_run("forward", "tcp:%d" % port, "tcp:%d" % port)
+            log("adb forward tcp:%d -> tcp:%d (%s)" % (port, port, out or "ok"))
+
+    def device_online(self) -> bool:
+        if self.args.skip_adb:
+            return True
+        try:
+            out = self.adb_run("get-state", check=False)
+            return out == "device"
+        except Exception:
+            return False
+
+    # ---------- 发送 ----------
+
+    def send(self, obj: dict) -> bool:
+        data = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.ctrl_lock:
+            if self.ctrl_sock is None:
+                return False
+            try:
+                self.ctrl_sock.sendall(data)
+                return True
+            except OSError as e:
+                log("发送失败: %s" % e)
+                try:
+                    self.ctrl_sock.close()
+                except OSError:
+                    pass
+                self.ctrl_sock = None
+                return False
+
+    def push_apps(self) -> None:
+        try:
+            names = apps.list_apps(self.args.extra_apps)
+        except Exception as e:
+            log("枚举应用失败: %s" % e)
+            names = []
+        self.send({"type": "apps", "list": names})
+        log("已推送 %d 个应用" % len(names))
+
+    def push_quota(self) -> None:
+        try:
+            info = quota.fetch_balance()
+        except Exception as e:
+            log("额度查询失败: %s" % e)
+            self.send({"type": "quota", "balance": "", "available": False,
+                       "updated": time.strftime("%H:%M")})
+            return
+        self.send({
+            "type": "quota",
+            "balance": info["balance"],
+            "available": info["available"],
+            "updated": time.strftime("%H:%M"),
+        })
+        log("额度: %s %s (available=%s)" % (info["balance"], info["currency"], info["available"]))
+
+    # ---------- 动作 ----------
+
+    def launch(self, name: str) -> None:
+        if not name:
+            return
+        if self.dry_run:
+            log("[dry-run] open -a %r" % name)
+            return
+        r = subprocess.run(["open", "-a", name], capture_output=True, text=True)
+        if r.returncode != 0:
+            log("启动 %r 失败: %s" % (name, r.stderr.strip()))
+        else:
+            log("已启动 %r" % name)
+
+    # ---------- 线程 ----------
+
+    def ctrl_loop(self) -> None:
+        """控制通道：连上后推应用列表和额度，然后读音箱发来的事件。"""
+        while not self.stop_event.is_set():
+            try:
+                s = socket.create_connection(("127.0.0.1", CTRL_PORT), timeout=5)
+            except OSError as e:
+                log("控制通道连接失败 (%s)，2s 后重试" % e)
+                self.stop_event.wait(2)
+                continue
+
+            s.settimeout(None)
+            with self.ctrl_lock:
+                if self.ctrl_sock is not None:
+                    try:
+                        self.ctrl_sock.close()
+                    except OSError:
+                        pass
+                self.ctrl_sock = s
+            log("控制通道已连接")
+
+            self.push_apps()
+            self.push_quota()
+
+            buf = b""
+            try:
+                while not self.stop_event.is_set():
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        if not line.strip():
+                            continue
+                        self.on_message(line)
+            except OSError as e:
+                log("控制通道断开: %s" % e)
+            finally:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+                with self.ctrl_lock:
+                    self.ctrl_sock = None
+                log("控制通道已断开，2s 后重连")
+                self.stop_event.wait(2)
+
+    def on_message(self, raw: bytes) -> None:
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except Exception as e:
+            log("收到非法 JSON: %r (%s)" % (raw[:120], e))
+            return
+
+        if self.level == "debug":
+            log("← " + json.dumps(msg, ensure_ascii=False))
+
+        t = msg.get("type", "")
+        if t == "launch":
+            self.launch(msg.get("app", ""))
+        elif t == "pong":
+            pass
+        else:
+            log("未知消息: %s" % t)
+
+    def audio_loop(self) -> None:
+        """音频通道：裸 PCM，收多少写多少。"""
+        spk = Speaker(self.args.audio_device, use_stdout=self.args.audio_stdout)
+        while not self.stop_event.is_set():
+            try:
+                s = socket.create_connection(("127.0.0.1", AUDIO_PORT), timeout=5)
+            except OSError:
+                self.stop_event.wait(2)
+                continue
+
+            s.settimeout(10)
+            log("音频通道已连接（48k mono s16le）")
+            total = 0
+            try:
+                while not self.stop_event.is_set():
+                    pcm = s.recv(4096)
+                    if not pcm:
+                        break
+                    spk.write(pcm)
+                    total += len(pcm)
+            except socket.timeout:
+                log("音频通道 10s 没数据（音箱端可能没在推流）")
+            except OSError as e:
+                log("音频通道断开: %s" % e)
+            finally:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+                log("音频通道断开，累计 %.1f KB" % (total / 1024.0))
+                self.stop_event.wait(2)
+
+    def quota_loop(self) -> None:
+        while not self.stop_event.is_set():
+            if self.stop_event.wait(self.args.interval):
+                break
+            if self.ctrl_sock is not None:
+                self.push_quota()
+
+    # ---------- 入口 ----------
+
+    def run(self) -> int:
+        if not self.device_online():
+            log("警告：adb 未检测到设备。确认已开 USB 调试并授权。")
+            log("仍会继续尝试（可能设备稍后接入）。")
+
+        self.setup_forward()
+
+        threads = [
+            threading.Thread(target=self.ctrl_loop, name="ctrl", daemon=True),
+            threading.Thread(target=self.quota_loop, name="quota", daemon=True),
+        ]
+        if not self.args.no_audio:
+            threads.append(threading.Thread(target=self.audio_loop, name="audio", daemon=True))
+
+        for t in threads:
+            t.start()
+
+        if self.args.once:
+            time.sleep(6)
+            self.stop_event.set()
+            return 0
+
+        try:
+            while True:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            log("Ctrl-C，退出")
+            self.stop_event.set()
+            return 0
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="LX04 Desk Panel Mac 上位机")
+    p.add_argument("--adb", default="adb", help="adb 路径")
+    p.add_argument("--serial", default="", help="设备序列号（多设备时用）")
+    p.add_argument("--interval", type=int, default=300, help="额度轮询秒数，默认 300")
+    p.add_argument("--audio-device", default="BlackHole", help="输出设备名关键字")
+    p.add_argument("--no-audio", action="store_true", help="只跑控制通道")
+    p.add_argument("--audio-stdout", action="store_true", help="PCM 写 stdout 而不是声卡")
+    p.add_argument("--extra-apps", default="", help="额外追加的应用名，逗号分隔")
+    p.add_argument("--dry-run", action="store_true", help="只打印 open 命令，不真启动")
+    p.add_argument("--once", action="store_true", help="跑 6 秒就退出，用于验证链路")
+    p.add_argument("--log-level", default="info", choices=["info", "debug"])
+    p.add_argument("--skip-adb", action="store_true",
+                   help="跳过 adb（桌面自测：用假设备模拟音箱端）")
+    args = p.parse_args()
+    args.extra_apps = [x.strip() for x in args.extra_apps.split(",") if x.strip()]
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    return Host(args).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

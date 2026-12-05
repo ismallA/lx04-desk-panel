@@ -1,0 +1,118 @@
+# AGENTS.md
+
+给 AI agent 的项目说明。**先读这一份，再动代码。**
+
+## 这个项目是什么
+
+把小米小爱触屏音箱 **LX04**（MT8167 / Android 8.1 / armeabi-v7a / 1GB RAM / 800×480 触屏）变成 Mac 的桌面小面板：
+
+1. **麦克风** — 音箱采集 → TCP → `adb forward` → Mac 的 BlackHole 虚拟声卡
+2. **应用快捷启动** — 音箱上点一下 → Mac 执行 `open -a <name>`
+3. **额度显示** — 定时拉 DeepSeek 余额推给音箱
+
+两块代码：
+- `app/` — Android 端，纯 framework API，**零依赖、无 AndroidX**
+- `host/` — Mac 端，Python 3，只依赖标准库 + 可选的 `sounddevice`
+
+## 当前状态（重要）
+
+| 模块 | 代码 | 实机验证 |
+|---|---|---|
+| 控制通道 / JSON 协议 | 完成 | ✅ 假音箱验证通过（apps/quota/launch 双向） |
+| 麦克风采集 → PCM | 完成 | ❌ 未验证（APK 未编译） |
+| 应用网格 + 点按启动 | 完成 | ❌ 未验证 |
+| 额度卡片 | 完成 | ❌ 未验证 |
+| Mac host | 完成 | ✅ 假音箱验证通过；音频链路实测 96000 B/s |
+| Gradle 工程 | 完成 | ❌ 未构建过 |
+
+**这意味着**：Python 侧是能跑的，Android 侧只写了没编译。你（agent）的第一件事应该是把 `app/` 编译通过。
+
+## 已知的设计取舍，别改回去
+
+- **`targetSdk = 28`**：刻意压低，避开新版权限模型。别改成 34。
+- **无 AndroidX / 无第三方依赖**：4GB eMMC + 1GB RAM，每多一个库都是负担。
+- **音频用裸 PCM 不带帧头**：单向点对点，排错时能直接 `nc` / `ffplay`。要改双向再上帧头。
+- **音箱端当 ServerSocket**：因为 `adb forward` 是 Mac→音箱方向，只能 Mac 主动连。
+- **额度显示「余额」不是「百分比」**：DeepSeek 是预充值制，做进度条是错的。
+
+## 构建
+
+```bash
+# 需要 JDK 17 + Android SDK (compileSdk 34)
+scripts/dev.sh --build-only
+# 产物: app/build/outputs/apk/debug/app-debug.apk
+```
+
+没有 `gradlew` 时：`gradle wrapper --gradle-version 8.7`，或用 Android Studio 打开一次。
+
+## 安装与运行
+
+```bash
+ADB=adb scripts/dev.sh          # 编译 + 安装 + 授权 + 启动 + 起 host
+python3 host/panel_host.py --no-audio --once   # 只验证控制通道，6 秒退出
+python3 host/panel_host.py --dry-run            # 只打印 open 命令
+python3 host/panel_host.py --audio-stdout | ffplay -f s16le -ar 48000 -ch_layout mono -i -
+```
+
+权限用 adb 授，绕开弹窗：
+```bash
+adb shell pm grant com.lx04.panel android.permission.RECORD_AUDIO
+```
+
+## 调试要点
+
+**音箱端**
+```bash
+adb logcat -s lx04.ctrl:* lx04.audio:* lx04.mic:*
+```
+三个 tag 分别对应控制通道、音频通道、麦克风。
+
+**Mac 端**
+```bash
+python3 host/panel_host.py --log-level debug   # 打印每条收到的 JSON
+adb forward --list                             # 确认两个端口都映射了
+```
+
+**没有音箱时**（桌面自测，强烈建议先跑这个）
+```bash
+python3 scripts/fake_device.py &                                  # 假音箱
+python3 host/panel_host.py --skip-adb --no-audio --dry-run --log-level debug
+```
+假音箱会回放 `apps` / `quota` 并定时发 `launch`，用来验证 host 侧逻辑。
+音频链路也能验：
+```bash
+python3 host/panel_host.py --skip-adb --audio-stdout --interval 999 > /tmp/x.raw
+ls -l /tmp/x.raw    # 每秒应增长 96000 字节
+```
+
+**分层验证顺序**（不要跳步）：
+1. `adb devices` 有 `device`
+2. `adb install` 成功 ← **原厂固件在这里会失败，必须先刷官改**
+3. App 能起来，`logcat` 看到 `listening on 17890` / `listening on 17891`
+4. Mac 连上控制通道，音箱显示 `● Mac 已连接`
+5. 点音箱上的应用 → Mac 真的开了
+6. 点「开始推流」→ Mac 端音频通道有数据
+7. BlackHole 里能选到，Zoom 能用
+
+## 常见坑
+
+- **原厂固件装不了 APK**。这是所有 LX04 玩法的共同前提，不是本项目的 bug。
+- **只能充电的数据线**：`adb devices` 空的，先换线。
+- **`AudioRecord` 拿不到数据**：Android 8.1 并发采集比 10 宽松，通常能拿到；拿不到就查小爱是否占用，或降级成「按住说话」。
+- **拔线后 `adb forward` 失效**：host 的重连循环只重连 socket，不重建 forward。需要时重跑 `dev.sh` 或在 host 里补一个 `adb forward` 守护（见 ROADMAP）。
+- **GridView 高度不重测**：Android 8.1 的老问题，`LaunchPage` 里已经用 `setOnHierarchyChangeListener` 兜过一次，改布局时注意。
+
+## 优先级路线
+
+1. **先让它编译过**（当前最高优先级）
+2. 跑通控制通道，验证点按启动
+3. 验证麦克风链路（这一步最可能出问题，取决于固件）
+4. 额度卡片（最简单，放最后）
+5. 之后才考虑：图标传输、后台 Service、断线重建 forward、局域网直连
+
+## 不要做的事
+
+- 不要为了"修好编译错误"引入 AndroidX 或任何第三方库
+- 不要伪造额度数据（拿不到就显示「查询失败」，不要显示 0.00）
+- 不要把 `targetSdk` 提到 29+
+- 不要在没备份的情况下建议用户刷机（见 `docs/FLASH-BACKUP.md`）

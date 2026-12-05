@@ -1,0 +1,33 @@
+# 备份与刷机产物：绝不入库
+backup/
+backup-*/
+*.img
+*.bin
+proinfo.bin
+nvram.bin
+SHA256SUMS
+*.img.gz
+*.tar.gz
+*.zip
+
+# 抓下来的固件包
+firmware/
+*.itb
+
+# 构建产物
+build/
+.gradle/
+local.properties
+*.apk
+*.aab
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 系统/编辑器
+.DS_Store
+.idea/
+*.swp

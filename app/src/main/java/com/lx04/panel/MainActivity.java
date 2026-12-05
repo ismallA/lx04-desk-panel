@@ -1,0 +1,225 @@
+package com.lx04.panel;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import org.json.JSONObject;
+
+/**
+ * LX04 Desk Panel 主界面：顶部三个 tab，内容区切换。
+ *
+ * 只有三个页面，所以直接用 show/hide，不上 ViewPager —— 少一层依赖，也少一层坑。
+ */
+public class MainActivity extends Activity {
+
+    private static final int REQ_MIC = 1001;
+    private static final int PORT_AUDIO = 17890;
+    private static final int PORT_CTRL = 17891;
+
+    private ControlChannel ctrl;
+    private AudioChannel audio;
+    private MicStreamer mic;
+
+    private MicPage micPage;
+    private LaunchPage launchPage;
+    private QuotaPage quotaPage;
+
+    private FrameLayout content;
+    private TextView connView;
+    private TextView[] tabs = new TextView[3];
+    private int currentTab = 0;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            if (micPage != null) {
+                micPage.render(mic != null && mic.isActive(), audio != null && audio.isConnected());
+            }
+            handler.postDelayed(this, 800);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        // 注意顺序：通道必须先于 buildUi() 创建，
+        // 因为 LaunchPage 的构造函数要持有 ctrl 引用（否则是 null，点按永远发不出去）。
+        audio = new AudioChannel(PORT_AUDIO);
+        ctrl = new ControlChannel(PORT_CTRL, new ControlChannel.Listener() {
+            @Override
+            public void onMessage(final JSONObject msg) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        handle(msg);
+                    }
+                });
+            }
+
+            @Override
+            public void onClientConnected(final boolean on) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        connView.setText(on ? "● Mac 已连接" : "○ 等待 Mac 连接");
+                        connView.setTextColor(on ? Theme.ACCENT : Theme.MUTED);
+                    }
+                });
+            }
+        });
+        mic = new MicStreamer(audio);
+
+        setContentView(buildUi());
+        micPage.setMic(mic);
+
+        audio.start();
+        ctrl.start();
+        handler.postDelayed(ticker, 800);
+
+        ensureMicPermission();
+    }
+
+    private View buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Theme.BG);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(24, 14, 24, 14);
+        bar.setBackgroundColor(Theme.CARD);
+
+        tabs[0] = tab("麦克风");
+        tabs[1] = tab("启动");
+        tabs[2] = tab("额度");
+        for (int i = 0; i < tabs.length; i++) {
+            final int idx = i;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            bar.addView(tabs[i], lp);
+            tabs[i].setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    switchTab(idx);
+                }
+            });
+        }
+
+        connView = new TextView(this);
+        connView.setText("○ 等待 Mac 连接");
+        connView.setTextSize(12);
+        connView.setTextColor(Theme.MUTED);
+        connView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.leftMargin = 16;
+        bar.addView(connView, clp);
+
+        root.addView(bar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        content = new FrameLayout(this);
+
+        micPage = new MicPage(this);
+        launchPage = new LaunchPage(this, ctrl);
+        quotaPage = new QuotaPage(this);
+
+        content.addView(micPage, matchBoth());
+        content.addView(launchPage, matchBoth());
+        content.addView(quotaPage, matchBoth());
+
+        root.addView(content, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        switchTab(0);
+        return root;
+    }
+
+    private TextView tab(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(17);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(8, 10, 8, 10);
+        return t;
+    }
+
+    private FrameLayout.LayoutParams matchBoth() {
+        return new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+    }
+
+    private void switchTab(int idx) {
+        currentTab = idx;
+        for (int i = 0; i < tabs.length; i++) {
+            boolean on = (i == idx);
+            tabs[i].setTextColor(on ? Theme.ACCENT : Theme.MUTED);
+            tabs[i].setBackgroundColor(on ? Theme.BORDER : Theme.CARD);
+        }
+        micPage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        launchPage.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        quotaPage.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+    }
+
+    private void handle(JSONObject msg) {
+        String type = msg.optString("type", "");
+        if ("apps".equals(type)) {
+            launchPage.applyApps(msg.optJSONArray("list"));
+        } else if ("quota".equals(type)) {
+            quotaPage.update(
+                    msg.optString("balance", ""),
+                    msg.optBoolean("available", true),
+                    msg.optString("updated", ""));
+        } else if ("ping".equals(type)) {
+            JSONObject pong = new JSONObject();
+            try {
+                pong.put("type", "pong");
+            } catch (Exception ignored) {
+            }
+            ctrl.send(pong);
+        }
+    }
+
+    private void ensureMicPermission() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_MIC && results.length > 0
+                && results[0] == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        // 没给权限就明说，别让用户以为在推流
+        if (micPage != null) {
+            micPage.render(false, false);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        handler.removeCallbacks(ticker);
+        if (mic != null) mic.stop();
+        if (ctrl != null) ctrl.stop();
+    }
+}
