@@ -117,6 +117,18 @@ ls -l /tmp/x.raw    # 每秒应增长 96000 字节
 ## 常见坑
 
 - **原厂固件装不了 APK**。这是所有 LX04 玩法的共同前提，不是本项目的 bug。
+- **麦克风被小爱独占（2026-12-05 真机实测）**：LX04 的 MTK audio HAL **不支持并发采集**，
+  `com.xiaomi.micolauncher`（小爱桌面/唤醒引擎）常驻持有麦克风，第三方 App 再申请只能拿到
+  静音零帧（读得飞快、速率虚高、内容全零）。推流前必须让小爱释放：
+  ```bash
+  scripts/mic_takeover.sh on     # 停用小爱桌面
+  scripts/mic_takeover.sh off    # 用完恢复
+  ```
+  让麦期间小爱唤醒词与桌面不可用 —— 硬件限制，同一时刻只有一路采集。
+- **UI 线程写 socket 会崩**：`NetworkOnMainThreadException` 直接杀掉进程（点应用时必现）。
+  所有 socket 写入必须走后台线程，`ControlChannel.send()` 已改为单线程队列。
+- **采集不节流会虚高 5 倍**：MTK HAL 在缓冲未更新时立刻返回旧数据，必须按
+  `SAMPLE_RATE*2 字节/秒` 节流，并按 HAL 周期（48k 下 1920 字节）读，否则大量重复帧。
 - **只能充电的数据线**：`adb devices` 空的，先换线。
 - **`AudioRecord` 拿不到数据**：Android 8.1 并发采集比 10 宽松，通常能拿到；拿不到就查小爱是否占用，或降级成「按住说话」。
 - **拔线后 `adb forward` 失效**：host 的重连循环只重连 socket，不重建 forward。需要时重跑 `dev.sh` 或在 host 里补一个 `adb forward` 守护（见 ROADMAP）。
