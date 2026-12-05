@@ -1,61 +1,141 @@
 package com.lx04.panel;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * 额度页。DeepSeek 是预充值制，没有"5 小时窗口配额"，
- * 所以显示的是余额 + 是否可用，而不是百分比进度条 —— 别做成误导性的进度圈。
+ * 主页：DeepSeek 余额为主，麦克风推流缩成底部一行（小按钮 + 状态文字 + 开机自启勾选）。
+ *
+ * DeepSeek 是预充值制，没有"5 小时窗口配额"，所以显示余额而不是百分比进度条。
  */
 public class QuotaPage extends LinearLayout {
+
+    public static final String PREFS = "lx04";
+    public static final String KEY_AUTO_STREAM = "auto_stream_on_boot";
 
     private TextView balanceView;
     private TextView stateView;
     private TextView updatedView;
 
+    private TextView micState;
+    private Button micToggle;
+    private CheckBox autoBox;
+    private MicStreamer mic;
+
     public QuotaPage(Context context) {
         super(context);
         setOrientation(VERTICAL);
-        setGravity(Gravity.CENTER);
+        setGravity(Gravity.CENTER_HORIZONTAL);
         setBackgroundColor(Theme.BG);
+        setPadding(0, 0, 0, 0);
 
+        // ---- 余额区 ----
         TextView title = new TextView(context);
         title.setText("DeepSeek 余额");
-        title.setTextSize(20);
+        title.setTextSize(17);
         title.setTextColor(Theme.MUTED);
         title.setGravity(Gravity.CENTER);
-        addView(title, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        LayoutParams tlp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = 18;
+        addView(title, tlp);
 
         balanceView = new TextView(context);
         balanceView.setText("—");
-        balanceView.setTextSize(76);
+        balanceView.setTextSize(64);
         balanceView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         balanceView.setTextColor(Theme.FG);
         balanceView.setGravity(Gravity.CENTER);
         LayoutParams blp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        blp.topMargin = 24;
+        blp.topMargin = 6;
         addView(balanceView, blp);
 
         stateView = new TextView(context);
         stateView.setText("等待 Mac 推送…");
-        stateView.setTextSize(18);
+        stateView.setTextSize(15);
         stateView.setTextColor(Theme.MUTED);
         stateView.setGravity(Gravity.CENTER);
-        LayoutParams slp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        slp.topMargin = 20;
-        addView(stateView, slp);
+        addView(stateView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         updatedView = new TextView(context);
         updatedView.setText("");
-        updatedView.setTextSize(13);
+        updatedView.setTextSize(11);
         updatedView.setTextColor(Theme.DIM);
         updatedView.setGravity(Gravity.CENTER);
         LayoutParams ulp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        ulp.topMargin = 12;
+        ulp.topMargin = 4;
         addView(updatedView, ulp);
+
+        // ---- 麦克风一行（不抢占主视觉）----
+        LinearLayout micRow = new LinearLayout(context);
+        micRow.setOrientation(HORIZONTAL);
+        micRow.setGravity(Gravity.CENTER_VERTICAL);
+        micRow.setPadding(24, 0, 24, 0);
+        LayoutParams rlp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = 14;
+        addView(micRow, rlp);
+
+        micState = new TextView(context);
+        micState.setText("麦克风：已停止");
+        micState.setTextSize(14);
+        micState.setTextColor(Theme.MUTED);
+        micState.setSingleLine(true);
+        micRow.addView(micState, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        micToggle = new Button(context);
+        micToggle.setText("推流");
+        micToggle.setTextSize(13);
+        micToggle.setAllCaps(false);
+        micToggle.setMinWidth(0);
+        micToggle.setMinimumWidth(0);
+        micToggle.setPadding(28, 6, 28, 6);
+        LayoutParams mlp = new LayoutParams(LayoutParams.WRAP_CONTENT, 64);
+        micRow.addView(micToggle, mlp);
+
+        autoBox = new CheckBox(context);
+        autoBox.setText("开机自启");
+        autoBox.setTextSize(12);
+        autoBox.setTextColor(Theme.MUTED);
+        autoBox.setPadding(16, 0, 0, 0);
+        micRow.addView(autoBox, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+
+        autoBox.setChecked(prefs(context).getBoolean(KEY_AUTO_STREAM, false));
+        autoBox.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                prefs(getContext()).edit()
+                        .putBoolean(KEY_AUTO_STREAM, autoBox.isChecked())
+                        .apply();
+            }
+        });
+
+        micToggle.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (mic == null) return;
+                if (mic.isActive()) {
+                    mic.stop();
+                    renderMic(false, false);
+                } else {
+                    boolean ok = mic.start();
+                    renderMic(ok, false);
+                }
+            }
+        });
+    }
+
+    public static SharedPreferences prefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public void setMic(MicStreamer m) {
+        this.mic = m;
     }
 
     /**
@@ -76,5 +156,18 @@ public class QuotaPage extends LinearLayout {
             stateView.setTextColor(Theme.DANGER);
         }
         updatedView.setText(updated == null ? "" : "更新于 " + updated);
+    }
+
+    /** @param streaming 是否在推流 @param connected Mac 是否已连上音频通道 */
+    public void renderMic(boolean streaming, boolean connected) {
+        if (streaming) {
+            micToggle.setText("停止");
+            micState.setText(connected ? "麦克风：推流中 → Mac" : "麦克风：推流中（Mac 未连接）");
+            micState.setTextColor(connected ? Theme.ACCENT : Theme.WARN);
+        } else {
+            micToggle.setText("推流");
+            micState.setText("麦克风：已停止");
+            micState.setTextColor(Theme.MUTED);
+        }
     }
 }

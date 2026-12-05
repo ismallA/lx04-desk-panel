@@ -30,21 +30,21 @@ public class MainActivity extends Activity {
     private AudioChannel audio;
     private MicStreamer mic;
 
-    private MicPage micPage;
     private LaunchPage launchPage;
     private QuotaPage quotaPage;
 
     private FrameLayout content;
     private TextView connView;
-    private TextView[] tabs = new TextView[3];
+    private TextView[] tabs = new TextView[2];
     private int currentTab = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
-            if (micPage != null) {
-                micPage.render(mic != null && mic.isActive(), audio != null && audio.isConnected());
+            if (quotaPage != null) {
+                quotaPage.renderMic(mic != null && mic.isActive(),
+                        audio != null && audio.isConnected());
             }
             handler.postDelayed(this, 800);
         }
@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
         mic = new MicStreamer(audio);
 
         setContentView(buildUi());
-        micPage.setMic(mic);
+        quotaPage.setMic(mic);
 
         audio.start();
         ctrl.start();
@@ -103,9 +103,8 @@ public class MainActivity extends Activity {
         bar.setPadding(24, 14, 24, 14);
         bar.setBackgroundColor(Theme.CARD);
 
-        tabs[0] = tab("麦克风");
+        tabs[0] = tab("额度");
         tabs[1] = tab("启动");
-        tabs[2] = tab("额度");
         for (int i = 0; i < tabs.length; i++) {
             final int idx = i;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -134,13 +133,11 @@ public class MainActivity extends Activity {
 
         content = new FrameLayout(this);
 
-        micPage = new MicPage(this);
         launchPage = new LaunchPage(this, ctrl);
         quotaPage = new QuotaPage(this);
 
-        content.addView(micPage, matchBoth());
-        content.addView(launchPage, matchBoth());
         content.addView(quotaPage, matchBoth());
+        content.addView(launchPage, matchBoth());
 
         root.addView(content, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -170,9 +167,8 @@ public class MainActivity extends Activity {
             tabs[i].setTextColor(on ? Theme.ACCENT : Theme.MUTED);
             tabs[i].setBackgroundColor(on ? Theme.BORDER : Theme.CARD);
         }
-        micPage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        quotaPage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         launchPage.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-        quotaPage.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
     }
 
     private void handle(JSONObject msg) {
@@ -197,9 +193,29 @@ public class MainActivity extends Activity {
     private void ensureMicPermission() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED) {
+            maybeAutoStream();
             return;
         }
         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+    }
+
+    /**
+     * 「开机自启」勾选后自动开始推流。
+     * 延迟 2 秒：等 AudioChannel 的 ServerSocket 和 adb forward 都就位，
+     * 否则第一包会打空、Mac 端显示连接但没数据。
+     */
+    private void maybeAutoStream() {
+        if (!QuotaPage.prefs(this).getBoolean(QuotaPage.KEY_AUTO_STREAM, false)) {
+            return;
+        }
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (mic != null && !mic.isActive()) {
+                    mic.start();
+                }
+            }
+        }, 2000);
     }
 
     @Override
@@ -207,11 +223,12 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == REQ_MIC && results.length > 0
                 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            maybeAutoStream();
             return;
         }
         // 没给权限就明说，别让用户以为在推流
-        if (micPage != null) {
-            micPage.render(false, false);
+        if (quotaPage != null) {
+            quotaPage.renderMic(false, false);
         }
     }
 

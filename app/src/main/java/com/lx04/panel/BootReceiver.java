@@ -10,50 +10,52 @@ import android.os.SystemClock;
 import android.util.Log;
 
 /**
- * 开机第二个启动。
+ * 开机拉起面板。
  *
- * LX04 开机顺序：系统先起 HOME（更多桌面 gkidshow），随后派发 BOOT_COMPLETED。
- * 我们在收到广播后用 AlarmManager 定一个 30 秒后的 PendingIntent，把面板拉到前台，
- * 视觉上就是「桌面先出现，面板随后接管」。
+ * 实测时序：BOOT_COMPLETED 之后，更多桌面还要十几秒才画完首屏，
+ * 期间它会自己弹一次前台，把当时在前台的活动挤掉。
  *
- * 为什么不用 Thread.sleep：onReceive 返回后进程没有组件就会被系统当"空进程"回收
- * （logcat: Killing ... empty #1），sleep 的线程跟着一起死，面板永远起不来。
- * AlarmManager 的 PendingIntent 由系统托管，进程死了照样能触发。
+ * 策略：排一串延迟闹钟（5s / 12s / 22s / 34s），每个都把面板拉到前台 ——
+ * 被挤掉就再拉一次，已经在前面就无副作用（同 Intent + CLEAR_TOP）。
+ *
+ * 为什么用 AlarmManager 而不是 Thread.sleep：onReceive 返回后进程没有组件会被
+ * 系统当空进程回收（logcat: "Killing ... empty #1"），sleep 线程跟着一起死。
+ * PendingIntent 由系统托管，进程死了照样能触发。
  */
 public class BootReceiver extends BroadcastReceiver {
 
     private static final String TAG = "lx04.boot";
-    private static final long DELAY_MS = 30000L;
+    private static final long[] DELAYS_MS = {5_000L, 12_000L, 22_000L, 34_000L};
 
     @Override
     public void onReceive(Context ctx, Intent intent) {
         if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             return;
         }
-        Log.i(TAG, "BOOT_COMPLETED，安排 " + (DELAY_MS / 1000) + " 秒后启动面板");
-
-        Intent launch = new Intent(ctx, MainActivity.class);
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent pi = PendingIntent.getActivity(ctx, 0, launch,
-                PendingIntent.FLAG_UPDATE_CURRENT);
-
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) {
             Log.e(TAG, "拿不到 AlarmManager");
             return;
         }
-        long at = SystemClock.elapsedRealtime() + DELAY_MS;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
-            } else {
-                am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
+        long now = SystemClock.elapsedRealtime();
+        for (int i = 0; i < DELAYS_MS.length; i++) {
+            Intent launch = new Intent(ctx, MainActivity.class);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            // 每个闹钟用不同 requestCode，否则会互相覆盖，只剩最后一个
+            PendingIntent pi = PendingIntent.getActivity(ctx, 100 + i, launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT);
+            long at = now + DELAYS_MS[i];
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
+                } else {
+                    am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
+                }
+            } catch (SecurityException e) {
+                // 没有精确闹钟权限时退化成不精确闹钟，晚几秒也能接受
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
             }
-            Log.i(TAG, "定时器已设置");
-        } catch (SecurityException e) {
-            // 没有精确闹钟权限时退化成不精确闹钟，晚几秒也能接受
-            am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
-            Log.w(TAG, "退化为非精确闹钟: " + e);
         }
+        Log.i(TAG, "已排 " + DELAYS_MS.length + " 个启动闹钟");
     }
 }
