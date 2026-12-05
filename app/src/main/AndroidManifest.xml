@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 局域网直连模式需要；USB adb forward 模式下其实用不到 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 开机自启：桌面起来之后再把自己拉起来 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -21,6 +23,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 开机第二个启动：等桌面（HOME）先起来，再把自己拉到前台。
+             HOME 由系统在 BOOT_COMPLETED 之前就拉起，这里再留 6 秒缓冲，
+             保证顺序是「更多桌面 → LX04 Panel」。 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter android:priority="100">
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
