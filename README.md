@@ -5,6 +5,20 @@
 
 > 不是模拟器项目 —— 下面每个功能都在真机上跑通并验证过，包括踩过的那些坑。
 
+## 直接下载（不用编译）
+
+去 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下 `lx04-panel-vX.Y.Z.apk`，
+然后：
+
+```bash
+adb install -r lx04-panel-v0.1.0.apk
+adb shell am start -n com.lx04.panel/.MainActivity
+```
+
+Mac 那一半是 Python，不需要编译，见下面「快速开始」。
+
+> APK 是 debug 签名，供侧载用；前提是音箱已刷入支持 root / adb 的固件。
+
 ## 功能
 
 | 功能 | 说明 |
@@ -56,7 +70,7 @@ cd lx04-desk-panel
 # 1. 编译并安装 App
 export JAVA_HOME=$(brew --prefix openjdk@17)
 printf 'sdk.dir=%s\n' "$(brew --prefix)/share/android-commandlinetools" > local.properties
-gradle :app:assembleDebug          # 或 ./gradlew
+./gradlew :app:assembleDebug      # 自带 wrapper，不需要预装 gradle
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.lx04.panel/.MainActivity   # 先手动跑一次，否则收不到开机广播
 

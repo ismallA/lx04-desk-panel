@@ -1,0 +1,58 @@
+name: release
+
+# 打 tag（v0.1.0 这种）就自动编译并发布 APK。
+# 这样别人不用装 JDK + Android SDK 就能直接装来用 —— 这个项目最大的门槛就是这个。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: 构建 debug APK
+        run: ./gradlew :app:assembleDebug --console=plain
+
+      - name: 改成好认的文件名
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          cp app/build/outputs/apk/debug/app-debug.apk "lx04-panel-${TAG}.apk"
+          ls -lh lx04-panel-*.apk
+
+      - name: 发布到 Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          files: lx04-panel-*.apk
+          generate_release_notes: true
+          body: |
+            ## 这是什么
+
+            把小米小爱触屏音箱 LX04 变成 Mac 桌面面板的 Android 端（debug 签名，可直接侧载）。
+
+            ## 安装前提
+
+            - 音箱已刷入支持 root / adb 的固件（在 SP6 官改 `mi_lx04-userdebug 8.1.0` 上验证）
+            - USB 调试已开
+
+            ```bash
+            adb install -r lx04-panel-${{ github.ref_name }}.apk
+            adb shell am start -n com.lx04.panel/.MainActivity
+            ```
+
+            ## Mac 端
+
+            APK 只是音箱那一半，Mac 侧还要跑 `host/panel_host.py`，用法见 README。
