@@ -80,11 +80,32 @@ public class MicStreamer {
     }
 
     private void loop() {
-        byte[] buf = new byte[2048]; // 1024 帧 ≈ 21ms
+        // 按 HAL 周期读：MTK 48k 下 HAL 每 20ms 产出 960 帧 = 1920 字节。
+        // 用 2048 字节读会和 1920 的周期错位，每次读都会跨帧重叠 → 大量重复帧。
+        byte[] buf = new byte[1920];
+        final long bytesPerSec = (long) SAMPLE_RATE * 2; // s16le 单声道
+        final long t0 = System.nanoTime();
+        long sent = 0;
         while (active) {
+            // 按实时速率节流：先等到"下一个缓冲应该产生"的时刻再读。
+            // 不节流的话 MTK HAL 在缓冲未更新时会立刻返回旧数据，
+            // 读得比麦克风生产快 → 同一帧被重复发送，速率虚高数倍、播放变调。
+            long expectedNs = (sent + buf.length) * 1_000_000_000L / bytesPerSec;
+            long elapsed = System.nanoTime() - t0;
+            if (elapsed < expectedNs) {
+                long sleepMs = (expectedNs - elapsed) / 1_000_000L;
+                if (sleepMs > 0) {
+                    try {
+                        Thread.sleep(sleepMs);
+                    } catch (InterruptedException e) {
+                        break;
+                    }
+                }
+            }
             int n = record.read(buf, 0, buf.length);
             if (n > 0) {
                 channel.write(buf, n);
+                sent += n;
             } else if (n < 0) {
                 Log.e(TAG, "read error " + n);
                 break;
@@ -96,7 +117,7 @@ public class MicStreamer {
         }
         record.release();
         record = null;
-        Log.i(TAG, "stopped");
+        Log.i(TAG, "stopped, sent " + sent + " bytes");
     }
 
     public synchronized void stop() {

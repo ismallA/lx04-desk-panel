@@ -122,14 +122,42 @@ public class ControlChannel {
         }
     }
 
-    /** 线程安全。返回 false 表示当前没有 Mac 连着。 */
+    private final java.util.concurrent.ExecutorService sender =
+            java.util.concurrent.Executors.newSingleThreadExecutor(
+                    new java.util.concurrent.ThreadFactory() {
+                        @Override
+                        public Thread newThread(Runnable r) {
+                            Thread t = new Thread(r, "ctrl-send");
+                            t.setDaemon(true);
+                            return t;
+                        }
+                    });
+
+    /**
+     * 线程安全且**不阻塞调用线程**：socket 写入统一丢到后台单线程队列。
+     *
+     * 不能在 UI 线程直接写 socket —— Android 8 的 StrictMode 会抛
+     * NetworkOnMainThreadException 直接杀掉进程（真机点应用时就是这样崩的，
+     * 假音箱测试走不到这条路径）。
+     *
+     * @return false 表示当前没有 Mac 连着（这个判断是同步的，UI 线程可安全调用）
+     */
     public boolean send(JSONObject obj) {
+        final String line = obj.toString();
         synchronized (writeLock) {
             if (writer == null) return false;
-            writer.println(obj.toString());
-            writer.flush();
-            return !writer.checkError();
         }
+        sender.execute(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (writeLock) {
+                    if (writer == null) return;
+                    writer.println(line);
+                    writer.flush();
+                }
+            }
+        });
+        return true;
     }
 
     private void notifyClient(final boolean on) {
