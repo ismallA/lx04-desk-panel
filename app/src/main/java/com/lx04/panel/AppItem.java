@@ -10,6 +10,8 @@ public class AppItem {
     public final String idx;
     /** Mac 上的 .app 绝对路径，用来向 host 拉图标。 */
     public final String path;
+    /** .app 的修改时间，图标缓存靠它失效（0 表示未知）。 */
+    public final int ver;
 
     public AppItem(String name, String label) {
         this(name, label, "");
@@ -20,10 +22,15 @@ public class AppItem {
     }
 
     public AppItem(String name, String label, String idx, String path) {
+        this(name, label, idx, path, 0);
+    }
+
+    public AppItem(String name, String label, String idx, String path, int ver) {
         this.name = name;
         this.label = label;
         this.idx = idx == null ? "" : idx;
         this.path = path == null ? "" : path;
+        this.ver = ver;
     }
 
     /** 从 "Cursor.app" 或 "Cursor" 都能提取出 "Cursor"。 */

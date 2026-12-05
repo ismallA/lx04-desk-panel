@@ -204,7 +204,7 @@ def list_apps_detailed(extra: List[str] = None) -> List[dict]:
             label = _localized(path, bundle)
             cache[path] = {"mtime": mtime, "label": label}
         items.append({"name": bundle, "label": label, "vendor": _vendor_of(label),
-                      "idx": "", "_path": path})
+                      "idx": "", "_path": path, "v": mtime})
 
     if extra:
         for name in extra:

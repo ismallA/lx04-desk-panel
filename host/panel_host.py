@@ -475,7 +475,8 @@ class Host:
         while not self.stop_event.is_set():
             try:
                 items = apps.list_apps_detailed(self.args.extra_apps)
-                sig = tuple((it["name"], it["label"]) for it in items)
+                # v = .app 的 mtime：应用升级换了图标，name/label 不变也要重推
+                sig = tuple((it["name"], it["label"], it.get("v")) for it in items)
                 if last is not None and sig != last and self.ctrl_sock is not None:
                     self.push_apps()
                     log("检测到应用变化（%d 个），已重新推送" % len(items))
@@ -501,7 +502,9 @@ class Host:
 
         self.resolve_transport()
         # WiFi 模式下设备要能反过来取图标，服务监听所有网卡
-        icons.start_server({}, bind="0.0.0.0" if self.mode == "wifi" else "127.0.0.1")
+        # 永远绑 0.0.0.0：USB 模式设备走 adb reverse 访问 127.0.0.1，
+        # WiFi 模式走局域网 IP。绑死一边的话，传输方式中途切换就会全部拿不到图标。
+        icons.start_server({}, bind="0.0.0.0")
         log("图标服务已启动 http://127.0.0.1:%d/icon" % icons.PORT)
 
         threads = [

@@ -77,7 +77,7 @@ public class AppAdapter extends BaseAdapter {
         blp.gravity = Gravity.CENTER_HORIZONTAL;
 
         // 优先真实图标（Mac 传来的 PNG），没有就先显示字母/汉字占位
-        Bitmap icon = IconLoader.get(context, item.path, new Runnable() {
+        Bitmap icon = IconLoader.get(context, item.path, item.ver, new Runnable() {
             @Override
             public void run() {
                 main.post(new Runnable() {

@@ -126,6 +126,7 @@ public class LaunchPage extends LinearLayout {
                 String label;
                 String idx = "";
                 String appPath = "";
+                int ver = 0;
                 if (o instanceof JSONObject) {
                     // 新格式：{"name": 包名用于 open -a, "label": 中文显示名}
                     JSONObject obj = (JSONObject) o;
@@ -133,6 +134,7 @@ public class LaunchPage extends LinearLayout {
                     label = obj.optString("label", name);
                     idx = obj.optString("idx", "");
                     appPath = obj.optString("path", "");
+                    ver = obj.optInt("v", 0);
                 } else {
                     // 老格式：纯字符串，兼容
                     name = list.optString(i, "");
@@ -141,7 +143,7 @@ public class LaunchPage extends LinearLayout {
                 if (name == null || name.isEmpty()) continue;
                 next.add(new AppItem(AppItem.prettyName(name),
                         AppItem.prettyName(label == null || label.isEmpty() ? name : label),
-                        idx, appPath));
+                        idx, appPath, ver));
             }
         }
         adapter.setItems(next);

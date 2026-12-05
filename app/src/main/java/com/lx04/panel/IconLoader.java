@@ -65,35 +65,45 @@ final class IconLoader {
 
     /** 只查内存/磁盘缓存（同步、很快）。没有就返回 null 并触发后台下载。 */
     static Bitmap get(Context ctx, String appPath, Runnable onLoaded) {
+        return get(ctx, appPath, 0, onLoaded);
+    }
+
+    /**
+     * ver 是 Mac 上 .app 的修改时间。缓存键里带上它，图标换了（应用升级）就会
+     * 自然失效重下 —— 只按路径缓存的话，图标永远停在第一次的样子。
+     */
+    static Bitmap get(Context ctx, String appPath, int ver, Runnable onLoaded) {
         init(ctx);
         if (appPath == null || appPath.isEmpty()) return null;
-        Bitmap b = mem.get(appPath);
+        final String cacheKey = appPath + "@" + ver;
+        Bitmap b = mem.get(cacheKey);
         if (b != null) return b;
 
-        File f = new File(diskDir, key(appPath));
+        File f = new File(diskDir, key(cacheKey));
         if (f.exists()) {
             Bitmap cached = BitmapFactory.decodeFile(f.getAbsolutePath());
             if (cached != null) {
-                mem.put(appPath, cached);
+                mem.put(cacheKey, cached);
                 return cached;
             }
         }
-        if (inFlight.add(appPath)) {
+        if (inFlight.add(cacheKey)) {
             final String path = appPath;
+            final int v = ver;
             pool.execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
-                        Bitmap bmp = download(path);
+                        Bitmap bmp = download(path, v);
                         if (bmp != null) {
-                            mem.put(path, bmp);
-                            saveToDisk(path, bmp);
+                            mem.put(cacheKey, bmp);
+                            saveToDisk(cacheKey, bmp);
                             if (onLoaded != null) onLoaded.run();
                         }
                     } catch (Exception e) {
                         Log.w(TAG, "下载图标失败 " + path + ": " + e);
                     } finally {
-                        inFlight.remove(path);
+                        inFlight.remove(cacheKey);
                     }
                 }
             });
@@ -101,8 +111,8 @@ final class IconLoader {
         return null;
     }
 
-    private static Bitmap download(String appPath) throws Exception {
-        String url = BASE + URLEncoder.encode(appPath, "UTF-8");
+    private static Bitmap download(String appPath, int ver) throws Exception {
+        String url = BASE + URLEncoder.encode(appPath, "UTF-8") + (ver > 0 ? "&v=" + ver : "");
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(1500);
         c.setReadTimeout(3000);
