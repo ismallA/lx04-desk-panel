@@ -56,7 +56,7 @@ class MicDSP:
     """把 LX04 的 48k 立体声流处理成可用的单声道人声。"""
 
     RATE = 48000
-    TARGET_RMS = 3500.0    # AGC 目标
+    TARGET_RMS = 2400.0    # AGC 目标
     MAX_GAIN = 300.0
     ATTACK = 0.35          # 变大快（不削波）
     RELEASE = 0.02         # 变小慢（避免呼吸感）
