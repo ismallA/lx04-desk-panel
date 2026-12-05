@@ -50,7 +50,7 @@
 ## 快速开始
 
 ```bash
-git clone https://github.com/<you>/lx04-desk-panel.git
+git clone https://github.com/ismallA/lx04-desk-panel.git
 cd lx04-desk-panel
 
 # 1. 编译并安装 App
