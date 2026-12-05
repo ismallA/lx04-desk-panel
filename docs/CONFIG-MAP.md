@@ -34,7 +34,8 @@
 | 虚拟声卡 | `/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver` | `brew install --cask blackhole-2ch` |
 | sounddevice | `~/Library/Python/3.9/lib/python/site-packages/sounddevice.py` | `pip install --user sounddevice` |
 | 系统默认输入 | macOS 声音设置（当前 = BlackHole 2ch） | Mac mini 无内置麦克风，见下 |
-| adb 转发 | **不持久**，运行时才有 | `adb forward tcp:17890/17891`，由 host 每 5 秒自检重建 |
+| adb 转发 | **不持久**，运行时才有 | `adb forward tcp:17890/17891` + `adb reverse tcp:17892`（图标），host 每 5 秒自检重建 |
+| 应用图标 | `~/.cache/lx04_icons/*.png`（Mac）；设备 `cacheDir/icons/` | host 用 `sips` 把 icns 转 PNG，经 17892 端口按需下发 |
 
 > **Mac mini 没有内置麦克风**，系统里唯一的输入设备就是 BlackHole。
 > 所以默认输入一旦切成 BlackHole：不推流时全静音，"嘿 Siri" 也无法唤醒（需要真实麦克风）。
@@ -46,6 +47,7 @@
 | `host/panel_host.py` | 主控：adb forward 看护、控制通道、额度轮询、音频接 DSP |
 | `host/mic_dsp.py` | 实时后处理：左右平均 → 300Hz 四阶高通 → 4kHz 低通 → AGC |
 | `host/quota.py` | DeepSeek 余额（key 从环境变量或 `~/.lx04_deepseek_key`） |
+| `host/icons.py` | 应用图标抽取（sips）+ 本地 HTTP 服务（127.0.0.1:17892）|
 | `host/audio_out.py` | 写 BlackHole（无 sounddevice 时退化到 stdout） |
 | `app/.../MicStreamer.java` | 48k 立体声采集，3840 字节/20ms，按实时速率节流 |
 | `app/.../QuotaPage.java` | 主页：余额 + 底部麦克风行（推流按钮 / 开机自启） |

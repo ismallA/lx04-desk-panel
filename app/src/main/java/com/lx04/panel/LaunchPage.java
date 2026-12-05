@@ -57,7 +57,7 @@ public class LaunchPage extends LinearLayout {
         grid.setNumColumns(5);
         grid.setVerticalSpacing(14);
         grid.setHorizontalSpacing(14);
-        grid.setPadding(28, 4, 12, 24);
+        grid.setPadding(28, 4, 8, 24);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         // Android 8.1 的 GridView 改高度后不会重测，必须补 forceLayout()
         grid.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
@@ -83,8 +83,10 @@ public class LaunchPage extends LinearLayout {
             }
         });
         // 离屏幕右缘留 12px：贴边的触摸区容易被系统的边缘手势吞掉，点不中
-        LayoutParams ilp = new LayoutParams(60, LayoutParams.MATCH_PARENT);
-        ilp.rightMargin = 12;
+        LayoutParams ilp = new LayoutParams(72, LayoutParams.MATCH_PARENT);
+        ilp.rightMargin = 28;   // 贴边缘的触摸区在实体屏上很难点中
+        ilp.topMargin = 6;
+        ilp.bottomMargin = 6;
         body.addView(indexBar, ilp);
 
         addView(body, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
@@ -116,12 +118,14 @@ public class LaunchPage extends LinearLayout {
                 String name;
                 String label;
                 String idx = "";
+                String appPath = "";
                 if (o instanceof JSONObject) {
                     // 新格式：{"name": 包名用于 open -a, "label": 中文显示名}
                     JSONObject obj = (JSONObject) o;
                     name = obj.optString("name", "");
                     label = obj.optString("label", name);
                     idx = obj.optString("idx", "");
+                    appPath = obj.optString("path", "");
                 } else {
                     // 老格式：纯字符串，兼容
                     name = list.optString(i, "");
@@ -129,7 +133,8 @@ public class LaunchPage extends LinearLayout {
                 }
                 if (name == null || name.isEmpty()) continue;
                 next.add(new AppItem(AppItem.prettyName(name),
-                        AppItem.prettyName(label == null || label.isEmpty() ? name : label), idx));
+                        AppItem.prettyName(label == null || label.isEmpty() ? name : label),
+                        idx, appPath));
             }
         }
         adapter.setItems(next);

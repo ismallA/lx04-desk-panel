@@ -245,7 +245,7 @@ def list_apps_detailed(extra: List[str] = None) -> List[dict]:
     items = [it for it in items if it["label"] not in exclude and it["name"] not in exclude]
 
     for it in items:
-        it.pop("_path", None)
+        it["path"] = it.pop("_path", "")
 
     # 按拼音首字母排序：侧边索引条要能单调跳转，不能按厂商排
     items.sort(key=lambda it: (it["idx"] or "Z", it["label"].lower()))

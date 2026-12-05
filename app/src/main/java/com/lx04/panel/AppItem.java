@@ -8,15 +8,22 @@ public class AppItem {
     public final String label;
     /** 侧边索引用的键：拉丁/拼音首字母（A–Z），其它归 "#"。 */
     public final String idx;
+    /** Mac 上的 .app 绝对路径，用来向 host 拉图标。 */
+    public final String path;
 
     public AppItem(String name, String label) {
         this(name, label, "");
     }
 
     public AppItem(String name, String label, String idx) {
+        this(name, label, idx, "");
+    }
+
+    public AppItem(String name, String label, String idx, String path) {
         this.name = name;
         this.label = label;
         this.idx = idx == null ? "" : idx;
+        this.path = path == null ? "" : path;
     }
 
     /** 从 "Cursor.app" 或 "Cursor" 都能提取出 "Cursor"。 */

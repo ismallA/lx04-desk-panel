@@ -3,13 +3,17 @@ package com.lx04.panel;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -21,6 +25,7 @@ public class AppAdapter extends BaseAdapter {
     private final Context context;
     private final List<AppItem> items = new ArrayList<AppItem>();
     private final int tileColor = Theme.CARD;
+    private final Handler main = new Handler(Looper.getMainLooper());
 
     public AppAdapter(Context context) {
         this.context = context;
@@ -68,16 +73,36 @@ public class AppAdapter extends BaseAdapter {
         tile.addView(column, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        TextView badge = new TextView(context);
-        badge.setText(item.monogram());
-        badge.setTextSize(26);
-        badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        badge.setGravity(Gravity.CENTER);
-        badge.setTextColor(Color.WHITE);
-        badge.setBackground(roundRect(Theme.colorFor(item.label), 40));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(72, 72);
         blp.gravity = Gravity.CENTER_HORIZONTAL;
-        column.addView(badge, blp);
+
+        // 优先真实图标（Mac 传来的 PNG），没有就先显示字母/汉字占位
+        Bitmap icon = IconLoader.get(context, item.path, new Runnable() {
+            @Override
+            public void run() {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        notifyDataSetChanged();
+                    }
+                });
+            }
+        });
+        if (icon != null) {
+            ImageView iv = new ImageView(context);
+            iv.setImageBitmap(icon);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            column.addView(iv, blp);
+        } else {
+            TextView badge = new TextView(context);
+            badge.setText(item.monogram());
+            badge.setTextSize(26);
+            badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            badge.setGravity(Gravity.CENTER);
+            badge.setTextColor(Color.WHITE);
+            badge.setBackground(roundRect(Theme.colorFor(item.label), 40));
+            column.addView(badge, blp);
+        }
 
         TextView name = new TextView(context);
         name.setText(item.label);

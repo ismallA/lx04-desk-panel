@@ -38,7 +38,7 @@ public class QuotaPage extends LinearLayout {
         setOrientation(VERTICAL);
         setGravity(Gravity.CENTER_HORIZONTAL);
         setBackgroundColor(Theme.BG);
-        setPadding(0, 0, 0, 0);
+        setPadding(0, 0, 0, 12);
 
         // ---- 余额区 ----
         TextView title = new TextView(context);
@@ -47,17 +47,17 @@ public class QuotaPage extends LinearLayout {
         title.setTextColor(Theme.MUTED);
         title.setGravity(Gravity.CENTER);
         LayoutParams tlp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = 18;
+        tlp.topMargin = 10;
         addView(title, tlp);
 
         balanceView = new TextView(context);
         balanceView.setText("—");
-        balanceView.setTextSize(64);
+        balanceView.setTextSize(46);
         balanceView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         balanceView.setTextColor(Theme.FG);
         balanceView.setGravity(Gravity.CENTER);
         LayoutParams blp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        blp.topMargin = 6;
+        blp.topMargin = 0;
         addView(balanceView, blp);
 
         stateView = new TextView(context);
@@ -81,7 +81,7 @@ public class QuotaPage extends LinearLayout {
         usageRow.setGravity(Gravity.CENTER_VERTICAL);
         usageRow.setPadding(24, 0, 16, 0);
         LayoutParams uslp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        uslp.topMargin = 10;
+        uslp.topMargin = 6;
         addView(usageRow, uslp);
 
         usageView = new TextView(context);
@@ -106,34 +106,39 @@ public class QuotaPage extends LinearLayout {
         LinearLayout micRow = new LinearLayout(context);
         micRow.setOrientation(HORIZONTAL);
         micRow.setGravity(Gravity.CENTER_VERTICAL);
-        micRow.setPadding(24, 0, 24, 0);
-        LayoutParams rlp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = 14;
+        micRow.setPadding(12, 0, 12, 0);
+        micRow.setMinimumHeight(76);
+        // 480p 小屏 + 屏幕边缘触摸不灵敏：控件要够大、还要离边远一点
+        LayoutParams rlp = new LayoutParams(LayoutParams.MATCH_PARENT, 76);
         addView(micRow, rlp);
 
         micState = new TextView(context);
         micState.setText("麦克风：已停止");
-        micState.setTextSize(14);
+        micState.setTextSize(15);
         micState.setTextColor(Theme.MUTED);
         micState.setSingleLine(true);
         micRow.addView(micState, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
         micToggle = new Button(context);
         micToggle.setText("推流");
-        micToggle.setTextSize(13);
+        micToggle.setTextSize(15);
         micToggle.setAllCaps(false);
         micToggle.setMinWidth(0);
         micToggle.setMinimumWidth(0);
-        micToggle.setPadding(28, 6, 28, 6);
-        LayoutParams mlp = new LayoutParams(LayoutParams.WRAP_CONTENT, 64);
+        micToggle.setPadding(36, 10, 36, 10);
+        LayoutParams mlp = new LayoutParams(LayoutParams.WRAP_CONTENT, 66);
+        mlp.leftMargin = 10;
         micRow.addView(micToggle, mlp);
 
         alwaysBox = new CheckBox(context);
         alwaysBox.setText("常驻前台");
-        alwaysBox.setTextSize(12);
+        alwaysBox.setTextSize(14);
         alwaysBox.setTextColor(Theme.MUTED);
-        alwaysBox.setPadding(12, 0, 0, 0);
-        micRow.addView(alwaysBox, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        alwaysBox.setGravity(Gravity.CENTER_VERTICAL);
+        // 勾选框本身很小，把整个 View 撑高撑宽来扩大可点区域
+        alwaysBox.setPadding(18, 12, 14, 12);
+        alwaysBox.setMinWidth(150);
+        micRow.addView(alwaysBox, new LayoutParams(LayoutParams.WRAP_CONTENT, 66));
         // 默认开启：面板就是这台机器的"主界面"，被更多桌面挤掉要能自动回来；
         // 想临时用更多桌面，把这个勾去掉即可
         alwaysBox.setChecked(prefs(context).getBoolean(KEY_ALWAYS_FRONT, true));
@@ -148,10 +153,12 @@ public class QuotaPage extends LinearLayout {
 
         autoBox = new CheckBox(context);
         autoBox.setText("开机自启");
-        autoBox.setTextSize(12);
+        autoBox.setTextSize(14);
         autoBox.setTextColor(Theme.MUTED);
-        autoBox.setPadding(16, 0, 0, 0);
-        micRow.addView(autoBox, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        autoBox.setGravity(Gravity.CENTER_VERTICAL);
+        autoBox.setPadding(18, 12, 14, 12);
+        autoBox.setMinWidth(150);
+        micRow.addView(autoBox, new LayoutParams(LayoutParams.WRAP_CONTENT, 66));
 
         autoBox.setChecked(prefs(context).getBoolean(KEY_AUTO_STREAM, false));
         autoBox.setOnClickListener(new OnClickListener() {

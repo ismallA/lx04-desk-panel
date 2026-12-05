@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import apps
 import quota
 import ds_usage
+import icons
 from audio_out import Speaker
 from mic_dsp import MicDSP
 
@@ -71,6 +72,12 @@ class Host:
         for port in (AUDIO_PORT, CTRL_PORT):
             out = self.adb_run("forward", "tcp:%d" % port, "tcp:%d" % port)
             log("adb forward tcp:%d -> tcp:%d (%s)" % (port, port, out or "ok"))
+        # 图标服务：设备反过来连 Mac，所以用 reverse
+        try:
+            out = self.adb_run("reverse", "tcp:%d" % icons.PORT, "tcp:%d" % icons.PORT)
+            log("adb reverse tcp:%d -> tcp:%d (%s)" % (icons.PORT, icons.PORT, out or "ok"))
+        except Exception as e:
+            log("图标端口 reverse 失败（不影响其他功能）: %s" % e)
 
     def forward_loop(self) -> None:
         """每 5 秒确认 adb forward 还在。
@@ -88,8 +95,11 @@ class Host:
                 listing = self.adb_run("forward", "--list", check=False) or ""
                 missing = [p for p in (AUDIO_PORT, CTRL_PORT)
                            if ("tcp:%d" % p) not in listing]
+                rev = self.adb_run("reverse", "--list", check=False) or ""
+                if "tcp:%d" % icons.PORT not in rev and self.device_online():
+                    missing = missing or ["reverse:%d" % icons.PORT]
                 if missing and self.device_online():
-                    log("检测到转发丢失（端口 %s），重建 adb forward" % missing)
+                    log("检测到转发丢失（%s），重建" % missing)
                     self.setup_forward()
             except Exception as e:
                 log("转发看护异常: %s" % e)
@@ -336,6 +346,9 @@ class Host:
         if not self.device_online():
             log("警告：adb 未检测到设备。确认已开 USB 调试并授权。")
             log("仍会继续尝试（可能设备稍后接入）。转发看护每 5 秒会自动补 adb forward。")
+
+        icons.start_server({})
+        log("图标服务已启动 http://127.0.0.1:%d/icon" % icons.PORT)
 
         self.setup_forward()
 
