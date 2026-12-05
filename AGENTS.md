@@ -114,6 +114,34 @@ ls -l /tmp/x.raw    # 每秒应增长 96000 字节
 6. 点「开始推流」→ Mac 端音频通道有数据
 7. BlackHole 里能选到，Zoom 能用
 
+## 开机自启与桌面顺序
+
+官改 ROM 的开机行为（2026-12-05 实测）：
+
+- HOME 是 **更多桌面** `com.gkid.gkidshow/l.l`，设置命令：
+  `cmd package set-home-activity com.gkid.gkidshow/l.l`
+- 我们靠 `BootReceiver` + `AlarmManager` 在 BOOT_COMPLETED 后 30 秒拉起面板，
+  实测顺序 **40s 更多桌面 → 75s LX04 Panel**，之后保持前台。
+- **不要在 `onReceive` 里 `Thread.sleep`**：receiver 返回后进程没有组件会被当空进程回收
+  （`Killing ... empty #1`），sleep 线程随进程一起死，面板永远起不来。必须用 AlarmManager。
+- 装完 APK 要先手动启动一次，否则应用处于 stopped 状态收不到 BOOT_COMPLETED。
+- 更多桌面会在开机约 22 秒时自己再弹回前台，把当时在前台的活动挤掉 —— 所以延迟必须排在它之后。
+
+### 关掉米家自启
+
+米家 `com.xiaomi.smarthome` 是 `/system/app/MiSmartHome` 系统应用，它由
+`com.xiaomi.smarthome/.service.MiuiService` 在开机时被拉起，而且**会自我恢复**：
+
+| 手段 | 结果 |
+|---|---|
+| `pm revoke ... RECEIVE_BOOT_COMPLETED` | 失败（不可撤销权限）|
+| `pm disable <组件>` | 重启后被清掉 |
+| `pm disable-user <包>` | 重启后被系统重新启用 |
+| `pm uninstall --user 0 <包>` | 重启后从 /system/app 自动重装 |
+| **`mv /system/app/MiSmartHome/MiSmartHome.apk{,.disabled}`** | ✅ 彻底不再启动 |
+
+恢复：把文件名改回去 + 重启。
+
 ## 常见坑
 
 - **原厂固件装不了 APK**。这是所有 LX04 玩法的共同前提，不是本项目的 bug。
