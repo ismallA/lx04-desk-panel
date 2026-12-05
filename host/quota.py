@@ -14,12 +14,31 @@ import urllib.request
 URL = "https://api.deepseek.com/user/balance"
 
 
+KEY_FILE = os.path.expanduser("~/.lx04_deepseek_key")
+
+
+def load_key() -> str:
+    """优先环境变量，其次 ~/.lx04_deepseek_key（chmod 600）。
+
+    用文件而不是只靠 export：launchd / 开机自启的进程拿不到你 shell 里的环境变量，
+    放文件里才能长期生效；也不要写进仓库。
+    """
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        with open(KEY_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def fetch_balance(api_key: str = None, timeout: float = 8.0) -> dict:
     """返回 {"balance": "92.50", "available": True, "currency": "CNY", "raw": {...}}
 
     失败时抛异常，由调用方决定如何降级（不要伪造 0.00）。
     """
-    key = api_key or os.environ.get("DEEPSEEK_API_KEY", "")
+    key = api_key or load_key()
     if not key:
         raise RuntimeError("DEEPSEEK_API_KEY 未设置")
 
