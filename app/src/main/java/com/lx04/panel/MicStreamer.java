@@ -39,7 +39,7 @@ public class MicStreamer {
         if (active) return true;
 
         int minBuf = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
         if (minBuf <= 0) {
             Log.e(TAG, "getMinBufferSize returned " + minBuf);
             return false;
@@ -48,8 +48,8 @@ public class MicStreamer {
         int bufSize = Math.max(minBuf, SAMPLE_RATE * 2 / 5);
 
         try {
-            record = new AudioRecord(MediaRecorder.AudioSource.MIC,
-                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+            record = new AudioRecord(chooseSource(),
+                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO,
                     AudioFormat.ENCODING_PCM_16BIT, bufSize);
         } catch (Exception e) {
             Log.e(TAG, "AudioRecord ctor failed", e);
@@ -79,11 +79,36 @@ public class MicStreamer {
         return true;
     }
 
+    /**
+     * 音源可选：读 /data/local/tmp/lx04.src（一行整数），没有就用 MIC。
+     * 官方常量的值：DEFAULT=0 MIC=1 VOICE_UPLINK=2 VOICE_DOWNLINK=3 VOICE_CALL=4
+     * CAMCORDER=5 VOICE_RECOGNITION=6 VOICE_COMMUNICATION=7 REMOTE_SUBMIX=8 UNPROCESSED=9
+     *
+     * 为什么需要这个：LX04 的厂商 HAL 对不同音源走不同的采集通路，
+     * 有的通路上被 VPM 加了降噪/滤波，语音频段会被削平。换音源是唯一能绕过它的开关。
+     */
+    private int chooseSource() {
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.FileReader("/data/local/tmp/lx04.src"));
+            String line = r.readLine();
+            r.close();
+            if (line != null) {
+                int v = Integer.parseInt(line.trim());
+                Log.i(TAG, "使用自定义音源 " + v);
+                return v;
+            }
+        } catch (Exception ignored) {
+            // 文件不存在或格式不对：用默认
+        }
+        return MediaRecorder.AudioSource.MIC;
+    }
+
     private void loop() {
         // 按 HAL 周期读：MTK 48k 下 HAL 每 20ms 产出 960 帧 = 1920 字节。
         // 用 2048 字节读会和 1920 的周期错位，每次读都会跨帧重叠 → 大量重复帧。
-        byte[] buf = new byte[1920];
-        final long bytesPerSec = (long) SAMPLE_RATE * 2; // s16le 单声道
+        byte[] buf = new byte[3840];
+        final long bytesPerSec = (long) SAMPLE_RATE * 4; // s16le 单声道
         final long t0 = System.nanoTime();
         long sent = 0;
         while (active) {

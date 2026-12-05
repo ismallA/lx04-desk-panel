@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import apps
 import quota
 from audio_out import Speaker
+from mic_dsp import MicDSP
 
 AUDIO_PORT = 17890
 CTRL_PORT = 17891
@@ -205,8 +206,9 @@ class Host:
             log("未知消息: %s" % t)
 
     def audio_loop(self) -> None:
-        """音频通道：裸 PCM，收多少写多少。"""
+        """音频通道：48k 立体声 PCM → DSP（去轰鸣 + AGC）→ 单声道输出。"""
         spk = Speaker(self.args.audio_device, use_stdout=self.args.audio_stdout)
+        dsp = MicDSP(enabled=not getattr(self.args, "no_dsp", False))
         while not self.stop_event.is_set():
             try:
                 s = socket.create_connection(("127.0.0.1", AUDIO_PORT), timeout=5)
@@ -215,14 +217,16 @@ class Host:
                 continue
 
             s.settimeout(10)
-            log("音频通道已连接（48k mono s16le）")
+            log("音频通道已连接（48k stereo → 单声道人声）")
             total = 0
             try:
                 while not self.stop_event.is_set():
                     pcm = s.recv(4096)
                     if not pcm:
                         break
-                    spk.write(pcm)
+                    out = dsp.process(pcm)
+                    if out:
+                        spk.write(out)
                     total += len(pcm)
             except socket.timeout:
                 log("音频通道 10s 没数据（音箱端可能没在推流）")
@@ -284,6 +288,8 @@ def main() -> int:
     p.add_argument("--audio-device", default="BlackHole", help="输出设备名关键字")
     p.add_argument("--no-audio", action="store_true", help="只跑控制通道")
     p.add_argument("--audio-stdout", action="store_true", help="PCM 写 stdout 而不是声卡")
+    p.add_argument("--no-dsp", action="store_true",
+                   help="关闭高通/低通/AGC（只做左右平均），用于对比排查")
     p.add_argument("--extra-apps", default="", help="额外追加的应用名，逗号分隔")
     p.add_argument("--dry-run", action="store_true", help="只打印 open 命令，不真启动")
     p.add_argument("--once", action="store_true", help="跑 6 秒就退出，用于验证链路")
