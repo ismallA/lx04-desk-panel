@@ -183,7 +183,8 @@ public class MainActivity extends Activity {
             quotaPage.update(
                     msg.optString("balance", ""),
                     msg.optBoolean("available", true),
-                    msg.optString("updated", ""));
+                    msg.optString("updated", ""),
+                    msg.optString("reason", "ok"));
         } else if ("ping".equals(type)) {
             JSONObject pong = new JSONObject();
             try {

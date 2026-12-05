@@ -142,7 +142,18 @@ public class QuotaPage extends LinearLayout {
      * @param balance   形如 "¥92.50" 或 "92.50"
      * @param available 账号是否可继续调用
      */
-    public void update(String balance, boolean available, String updated) {
+    public void update(String balance, boolean available, String updated, String reason) {
+        if ("no_key".equals(reason) || "error".equals(reason)) {
+            // 没配 key / 查询失败 不是「余额不足」，用中性色，别吓人
+            balanceView.setText("—");
+            balanceView.setTextColor(Theme.MUTED);
+            stateView.setText("no_key".equals(reason)
+                    ? "Mac 端未配置 API Key"
+                    : "Mac 端查询失败");
+            stateView.setTextColor(Theme.MUTED);
+            updatedView.setText(updated == null ? "" : "更新于 " + updated);
+            return;
+        }
         String b = balance == null || balance.isEmpty() ? "—" : balance;
         if (b.matches("^[0-9.]+$")) b = "¥" + b;
         balanceView.setText(b);

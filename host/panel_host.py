@@ -71,6 +71,28 @@ class Host:
             out = self.adb_run("forward", "tcp:%d" % port, "tcp:%d" % port)
             log("adb forward tcp:%d -> tcp:%d (%s)" % (port, port, out or "ok"))
 
+    def forward_loop(self) -> None:
+        """每 5 秒确认 adb forward 还在。
+
+        为什么需要：`adb forward` 的规则挂在 adbd 进程上，**音箱一重启就全没了**
+        （USB 重新枚举、adbd 重启），而转发规则不会自动恢复。
+        没有这个看护，表现为面板一直显示「等待 Mac 连接」，哪怕 host 还活着。
+        """
+        while not self.stop_event.is_set():
+            if self.stop_event.wait(5):
+                break
+            if self.args.skip_adb:
+                continue
+            try:
+                listing = self.adb_run("forward", "--list", check=False) or ""
+                missing = [p for p in (AUDIO_PORT, CTRL_PORT)
+                           if ("tcp:%d" % p) not in listing]
+                if missing and self.device_online():
+                    log("检测到转发丢失（端口 %s），重建 adb forward" % missing)
+                    self.setup_forward()
+            except Exception as e:
+                log("转发看护异常: %s" % e)
+
     def device_online(self) -> bool:
         if self.args.skip_adb:
             return True
@@ -113,13 +135,16 @@ class Host:
             info = quota.fetch_balance()
         except Exception as e:
             log("额度查询失败: %s" % e)
+            # 区分「没配 key」和「查询出错」：前者不是故障，别在面板上标红
+            reason = "no_key" if "未设置" in str(e) else "error"
             self.send({"type": "quota", "balance": "", "available": False,
-                       "updated": time.strftime("%H:%M")})
+                       "reason": reason, "updated": time.strftime("%H:%M")})
             return
         self.send({
             "type": "quota",
             "balance": info["balance"],
             "available": info["available"],
+            "reason": "ok",
             "updated": time.strftime("%H:%M"),
         })
         log("额度: %s %s (available=%s)" % (info["balance"], info["currency"], info["available"]))
@@ -252,13 +277,14 @@ class Host:
     def run(self) -> int:
         if not self.device_online():
             log("警告：adb 未检测到设备。确认已开 USB 调试并授权。")
-            log("仍会继续尝试（可能设备稍后接入）。")
+            log("仍会继续尝试（可能设备稍后接入）。转发看护每 5 秒会自动补 adb forward。")
 
         self.setup_forward()
 
         threads = [
             threading.Thread(target=self.ctrl_loop, name="ctrl", daemon=True),
             threading.Thread(target=self.quota_loop, name="quota", daemon=True),
+            threading.Thread(target=self.forward_loop, name="forward", daemon=True),
         ]
         if not self.args.no_audio:
             threads.append(threading.Thread(target=self.audio_loop, name="audio", daemon=True))
