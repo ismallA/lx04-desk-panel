@@ -123,12 +123,12 @@ class Host:
 
     def push_apps(self) -> None:
         try:
-            names = apps.list_apps(self.args.extra_apps)
+            items = apps.list_apps_detailed(self.args.extra_apps)
         except Exception as e:
             log("枚举应用失败: %s" % e)
-            names = []
-        self.send({"type": "apps", "list": names})
-        log("已推送 %d 个应用" % len(names))
+            items = []
+        self.send({"type": "apps", "list": items})
+        log("已推送 %d 个应用" % len(items))
 
     def push_quota(self) -> None:
         try:
@@ -274,11 +274,11 @@ class Host:
         last = None
         while not self.stop_event.is_set():
             try:
-                names = apps.list_apps(self.args.extra_apps)
-                sig = tuple(names)
+                items = apps.list_apps_detailed(self.args.extra_apps)
+                sig = tuple((it["name"], it["label"]) for it in items)
                 if last is not None and sig != last and self.ctrl_sock is not None:
                     self.push_apps()
-                    log("检测到应用变化（%d 个），已重新推送" % len(names))
+                    log("检测到应用变化（%d 个），已重新推送" % len(items))
                 last = sig
             except Exception as e:
                 log("应用监视异常: %s" % e)

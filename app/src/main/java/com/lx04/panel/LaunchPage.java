@@ -82,9 +82,22 @@ public class LaunchPage extends LinearLayout {
         java.util.List<AppItem> next = new java.util.ArrayList<AppItem>();
         if (list != null) {
             for (int i = 0; i < list.length(); i++) {
-                String raw = list.optString(i, "");
-                if (raw.isEmpty()) continue;
-                next.add(new AppItem(AppItem.prettyName(raw), AppItem.prettyName(raw)));
+                Object o = list.opt(i);
+                String name;
+                String label;
+                if (o instanceof JSONObject) {
+                    // 新格式：{"name": 包名用于 open -a, "label": 中文显示名}
+                    JSONObject obj = (JSONObject) o;
+                    name = obj.optString("name", "");
+                    label = obj.optString("label", name);
+                } else {
+                    // 老格式：纯字符串，兼容
+                    name = list.optString(i, "");
+                    label = name;
+                }
+                if (name == null || name.isEmpty()) continue;
+                next.add(new AppItem(AppItem.prettyName(name),
+                        AppItem.prettyName(label == null || label.isEmpty() ? name : label)));
             }
         }
         adapter.setItems(next);
