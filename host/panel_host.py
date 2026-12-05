@@ -265,6 +265,26 @@ class Host:
                 log("音频通道断开，累计 %.1f KB" % (total / 1024.0))
                 self.stop_event.wait(2)
 
+    def apps_loop(self) -> None:
+        """监视 /Applications 等目录，装了新 App 自动重推，不用重启 host。
+
+        用轮询而不是 FSEvents：只有 3 个目录、一次 listdir 而已，
+        引 watchdog 依赖不值得。8 秒的延迟对"装完 App 去面板点一下"完全够。
+        """
+        last = None
+        while not self.stop_event.is_set():
+            try:
+                names = apps.list_apps(self.args.extra_apps)
+                sig = tuple(names)
+                if last is not None and sig != last and self.ctrl_sock is not None:
+                    self.push_apps()
+                    log("检测到应用变化（%d 个），已重新推送" % len(names))
+                last = sig
+            except Exception as e:
+                log("应用监视异常: %s" % e)
+            if self.stop_event.wait(8):
+                break
+
     def quota_loop(self) -> None:
         while not self.stop_event.is_set():
             if self.stop_event.wait(self.args.interval):
@@ -283,6 +303,7 @@ class Host:
 
         threads = [
             threading.Thread(target=self.ctrl_loop, name="ctrl", daemon=True),
+            threading.Thread(target=self.apps_loop, name="apps", daemon=True),
             threading.Thread(target=self.quota_loop, name="quota", daemon=True),
             threading.Thread(target=self.forward_loop, name="forward", daemon=True),
         ]
@@ -306,6 +327,26 @@ class Host:
             return 0
 
 
+LOCK_PATH = "/tmp/lx04_panel_host.lock"
+
+
+def acquire_single_instance():
+    """同一时间只允许一个 host。
+
+    踩过：两个 host 同时跑，后起的那个连上控制通道却没拿到设备回执，
+    表现为面板应用列表不更新、日志里也没有"已推送 N 个应用"。
+    """
+    import fcntl
+    f = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("[host] 已有另一个 panel_host 在运行（%s 被锁）。" % LOCK_PATH,
+              file=sys.stderr)
+        raise SystemExit(1)
+    return f
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="LX04 Desk Panel Mac 上位机")
     p.add_argument("--adb", default="adb", help="adb 路径")
@@ -323,6 +364,7 @@ def main() -> int:
     p.add_argument("--skip-adb", action="store_true",
                    help="跳过 adb（桌面自测：用假设备模拟音箱端）")
     args = p.parse_args()
+    _lock = acquire_single_instance()  # noqa: F841  保持引用，进程退出才释放
     args.extra_apps = [x.strip() for x in args.extra_apps.split(",") if x.strip()]
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
