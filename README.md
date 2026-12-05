@@ -17,7 +17,11 @@ adb shell am start -n com.lx04.panel/.MainActivity
 
 Mac 那一半是 Python，不需要编译，见下面「快速开始」。
 
-> APK 是 debug 签名，供侧载用；前提是音箱已刷入支持 root / adb 的固件。
+> APK 用 CI 生成的 debug 签名，仅供侧载；前提是音箱已刷入支持 root / adb 的固件。
+>
+> ⚠️ **每个 release 的签名可能不同**（GitHub runner 每次生成新的 debug keystore），
+> 所以从旧版本升级时如果报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，先 `adb uninstall com.lx04.panel` 再装。
+> 自己本地编译的版本同理。需要「可无缝升级」的正式签名见下方「签名」一节。
 
 ## 功能
 
@@ -158,6 +162,16 @@ docs/                    协议、刷机备份、配置总览、路线图
 ## 协议
 
 见 [docs/PROTOCOL.md](docs/PROTOCOL.md)：控制通道一行一个 JSON，音频通道裸 PCM。
+
+## 签名（想做成可无缝升级时需要）
+
+CI 现在用的是临时 debug 签名，够用但不适合长期分发。要稳定签名：
+
+1. 本地生成密钥库：`keytool -genkey -v -keystore lx04.jks -alias lx04 -keyalg RSA -validity 10000`
+2. 转成 base64 存进仓库 Secrets（**不要提交进仓库**）：
+   `base64 -i lx04.jks | pbcopy` → Settings → Secrets → Actions 新建 `SIGNING_KEY`
+3. 再加 `KEY_STORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`
+4. 在 `app/build.gradle.kts` 里读这几个环境变量配 `signingConfigs`，workflow 里把它们注入
 
 ## 已知限制
 
