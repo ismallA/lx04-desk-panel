@@ -15,19 +15,48 @@ URL = "https://api.deepseek.com/user/balance"
 
 
 KEY_FILE = os.path.expanduser("~/.lx04_deepseek_key")
+HERMES_ENV = os.path.expanduser("~/.hermes/.env")
+
+
+def _parse_env_file(path: str, name: str) -> str:
+    """从 .env 里取一行 NAME=value，容忍 export 前缀和引号。取不到返回空串。"""
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:]
+                if line.startswith(name + "="):
+                    v = line.split("=", 1)[1].strip()
+                    return v.strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
 
 
 def load_key() -> str:
-    """优先环境变量，其次 ~/.lx04_deepseek_key（chmod 600）。
+    """按优先级找一个能用的 key，尽量免配置：
 
-    用文件而不是只靠 export：launchd / 开机自启的进程拿不到你 shell 里的环境变量，
-    放文件里才能长期生效；也不要写进仓库。
+    1. 环境变量 DEEPSEEK_API_KEY
+    2. ~/.lx04_deepseek_key（用 scripts/set_key.sh 写入，chmod 600）
+    3. ~/.hermes/.env 里的 DEEPSEEK_API_KEY —— Hermes 自己就用这个 key，
+       大多数人不需要单独配置，装好就能显示余额
+
+    用文件而不是只靠 export：launchd / 开机自启的进程拿不到 shell 环境变量。
     """
-    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if key:
-        return key
+    for candidate in (
+        os.environ.get("DEEPSEEK_API_KEY", "").strip(),
+        _read_file(KEY_FILE),
+        _parse_env_file(HERMES_ENV, "DEEPSEEK_API_KEY"),
+    ):
+        if candidate:
+            return candidate
+    return ""
+
+
+def _read_file(path: str) -> str:
     try:
-        with open(KEY_FILE, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
         return ""

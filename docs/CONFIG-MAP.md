@@ -30,7 +30,7 @@
 
 | 配置 | 位置 | 说明 |
 |---|---|---|
-| DeepSeek API Key | `~/.lx04_deepseek_key`（`600`） | 从 `~/.hermes/.env` 的 `DEEPSEEK_API_KEY` 复制而来；轮换时两处都要改 |
+| DeepSeek API Key | ① 环境变量 `DEEPSEEK_API_KEY` → ② `~/.lx04_deepseek_key`（600） → ③ `~/.hermes/.env` | 三级回退，**通常无需配置**（直接复用 Hermes 的 key）。换账号用 `scripts/set_key.sh`，检查用 `--check`，去掉用 `--remove` |
 | 虚拟声卡 | `/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver` | `brew install --cask blackhole-2ch` |
 | sounddevice | `~/Library/Python/3.9/lib/python/site-packages/sounddevice.py` | `pip install --user sounddevice` |
 | 系统默认输入 | macOS 声音设置（当前 = BlackHole 2ch） | Mac mini 无内置麦克风，见下 |
@@ -53,6 +53,7 @@
 | `app/.../MainActivity.java` | 双 tab、singleTask、到前台撤闹钟、按需自动推流 |
 | `scripts/mic_takeover.sh` | 让麦/还麦（现在小爱已摘，基本不用了） |
 | `scripts/bh_test.py` | 从 BlackHole 录 10 秒自检 |
+| `scripts/set_key.sh` | 配置/检查/删除 DeepSeek key（交互式、不回显、自动验证）|
 | `AGENTS.md` | 踩坑总账（最容易忘的那些）|
 
 ## 五、启动顺序（当前行为）
