@@ -1,6 +1,9 @@
 package com.lx04.panel;
 
 import android.Manifest;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Intent;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
@@ -87,6 +90,7 @@ public class MainActivity extends Activity {
 
         audio.start();
         ctrl.start();
+        cancelBootAlarms();
         handler.postDelayed(ticker, 800);
 
         ensureMicPermission();
@@ -187,6 +191,24 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
             ctrl.send(pong);
+        }
+    }
+
+    /**
+     * 面板已经在跑了，就把 BootReceiver 排的剩余闹钟全撤掉。
+     * 不撤的话，第 12/22/34 秒的闹钟会再 start 一次 MainActivity，
+     * 触发 onDestroy → mic.stop()，推流被切断两秒（实测断流 986KB 后重开）。
+     */
+    private void cancelBootAlarms() {
+        AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+        if (am == null) return;
+        for (int i = 0; i < 4; i++) {
+            Intent launch = new Intent(this, MainActivity.class);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 100 + i, launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT);
+            am.cancel(pi);
+            pi.cancel();
         }
     }
 

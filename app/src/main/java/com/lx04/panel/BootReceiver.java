@@ -27,11 +27,25 @@ public class BootReceiver extends BroadcastReceiver {
     private static final String TAG = "lx04.boot";
     private static final long[] DELAYS_MS = {5_000L, 12_000L, 22_000L, 34_000L};
 
+    /** LOCKED_BOOT 已经排过就不再重复排（BOOT_COMPLETED 会晚到十几次）。 */
+    private static boolean scheduled = false;
+
     @Override
     public void onReceive(Context ctx, Intent intent) {
-        if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        // LOCKED_BOOT_COMPLETED 比 BOOT_COMPLETED 早十几秒（direct boot），
+        // 用它把整串闹钟提前排上；BOOT_COMPLETED 再来时重复排一遍也无害。
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+                && !"android.intent.action.LOCKED_BOOT_COMPLETED".equals(action)) {
             return;
         }
+        Log.i(TAG, "收到 " + action);
+        if (scheduled) {
+            Log.i(TAG, action + " 时闹钟已排过，跳过");
+            return;
+        }
+        scheduled = true;
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) {
             Log.e(TAG, "拿不到 AlarmManager");
