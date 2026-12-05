@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 开机自启：桌面起来之后再把自己拉起来 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 前台守护：把面板摁在前台，避免被"更多桌面"挤掉 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <application
         android:allowBackup="false"
@@ -25,6 +27,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 守护服务跑在独立进程，面板被杀也能把界面拉回来 -->
+        <service
+            android:name=".PanelService"
+            android:exported="false"
+            android:process=":guard" />
 
         <!-- 开机第二个启动：等桌面（HOME）先起来，再把自己拉到前台。
              HOME 由系统在 BOOT_COMPLETED 之前就拉起，这里再留 6 秒缓冲，

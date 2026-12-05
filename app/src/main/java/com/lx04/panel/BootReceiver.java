@@ -70,6 +70,7 @@ public class BootReceiver extends BroadcastReceiver {
                 am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi);
             }
         }
-        Log.i(TAG, "已排 " + DELAYS_MS.length + " 个启动闹钟");
+        PanelService.ensureRunning(ctx);
+        Log.i(TAG, "已排 " + DELAYS_MS.length + " 个启动闹钟，守护已拉起");
     }
 }

@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
         audio.start();
         ctrl.start();
         cancelBootAlarms();
+        PanelService.ensureRunning(this);
         handler.postDelayed(ticker, 800);
 
         ensureMicPermission();

@@ -19,6 +19,7 @@ public class QuotaPage extends LinearLayout {
 
     public static final String PREFS = "lx04";
     public static final String KEY_AUTO_STREAM = "auto_stream_on_boot";
+    public static final String KEY_ALWAYS_FRONT = "always_front";
 
     private TextView balanceView;
     private TextView stateView;
@@ -29,6 +30,7 @@ public class QuotaPage extends LinearLayout {
     private TextView micState;
     private Button micToggle;
     private CheckBox autoBox;
+    private CheckBox alwaysBox;
     private MicStreamer mic;
 
     public QuotaPage(Context context) {
@@ -125,6 +127,24 @@ public class QuotaPage extends LinearLayout {
         micToggle.setPadding(28, 6, 28, 6);
         LayoutParams mlp = new LayoutParams(LayoutParams.WRAP_CONTENT, 64);
         micRow.addView(micToggle, mlp);
+
+        alwaysBox = new CheckBox(context);
+        alwaysBox.setText("常驻前台");
+        alwaysBox.setTextSize(12);
+        alwaysBox.setTextColor(Theme.MUTED);
+        alwaysBox.setPadding(12, 0, 0, 0);
+        micRow.addView(alwaysBox, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        // 默认开启：面板就是这台机器的"主界面"，被更多桌面挤掉要能自动回来；
+        // 想临时用更多桌面，把这个勾去掉即可
+        alwaysBox.setChecked(prefs(context).getBoolean(KEY_ALWAYS_FRONT, true));
+        alwaysBox.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                prefs(getContext()).edit()
+                        .putBoolean(KEY_ALWAYS_FRONT, alwaysBox.isChecked())
+                        .apply();
+            }
+        });
 
         autoBox = new CheckBox(context);
         autoBox.setText("开机自启");
