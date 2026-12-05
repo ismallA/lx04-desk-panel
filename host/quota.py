@@ -57,7 +57,8 @@ def fetch_balance(api_key: str = None, timeout: float = 8.0) -> dict:
     return {
         "balance": str(info.get("total_balance", "")),
         "currency": info.get("currency", "CNY"),
-        "available": bool(info.get("is_available", False)),
+        # is_available 在响应顶层，不在 balance_infos 数组里 —— 读错会让面板误报"不可用"
+        "available": bool(raw.get("is_available", info.get("is_available", False))),
         "raw": raw,
     }
 
