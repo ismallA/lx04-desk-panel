@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
 
     private LaunchPage launchPage;
     private QuotaPage quotaPage;
+    private UsageChartPage chartPage;
 
     private FrameLayout content;
     private TextView connView;
@@ -143,6 +144,22 @@ public class MainActivity extends Activity {
         content.addView(quotaPage, matchBoth());
         content.addView(launchPage, matchBoth());
 
+        chartPage = new UsageChartPage(this, new Runnable() {
+            @Override
+            public void run() {
+                showChart(false);
+            }
+        });
+        chartPage.setVisibility(View.GONE);
+        content.addView(chartPage, matchBoth());
+
+        quotaPage.setOnChartClick(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showChart(true);
+            }
+        });
+
         root.addView(content, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -173,6 +190,15 @@ public class MainActivity extends Activity {
         }
         quotaPage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         launchPage.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        if (chartPage != null) chartPage.setVisibility(View.GONE);
+    }
+
+    /** 显示/隐藏用量图表页（盖在额度页上，切 tab 会自动收起）。 */
+    private void showChart(boolean show) {
+        if (chartPage == null) return;
+        chartPage.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show && currentTab == 0) quotaPage.setVisibility(View.GONE);
+        if (!show && currentTab == 0) quotaPage.setVisibility(View.VISIBLE);
     }
 
     private void handle(JSONObject msg) {
@@ -228,8 +254,11 @@ public class MainActivity extends Activity {
             return;
         }
         StringBuilder sb = new StringBuilder();
+        long monthTokens = usage.optLong("month_tokens", 0);
+        long monthEff = usage.optLong("month_tokens_eff", 0);
         sb.append("本月 ¥").append(fmtMoney(usage.optDouble("month_cost", 0)))
-          .append(" · ").append(fmtTokens(usage.optLong("month_tokens", 0)));
+          .append(" · ").append(fmtTokens(monthTokens))
+          .append("（有效 ").append(fmtTokens(monthEff)).append("）");
         double todayCost = usage.optDouble("today_cost", 0);
         long todayTokens = usage.optLong("today_tokens", 0);
         if (todayTokens > 0 || todayCost > 0) {
@@ -237,6 +266,7 @@ public class MainActivity extends Activity {
               .append(" · ").append(fmtTokens(todayTokens));
         }
         quotaPage.setUsage(sb.toString(), true);
+        if (chartPage != null) chartPage.applyUsage(usage);
     }
 
     private String fmtMoney(double v) {

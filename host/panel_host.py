@@ -148,13 +148,20 @@ class Host:
                 "note": r.get("note", ""),
                 "today_cost": round(t.get("amount", 0.0), 4),
                 "today_tokens": int(t.get("tokens", 0)),
+                "today_tokens_eff": int(t.get("tokens_eff", 0)),
                 "month_cost": round(r.get("cost", 0.0), 4),
                 "month_tokens": int(r.get("tokens", 0)),
+                "month_tokens_eff": int(r.get("tokens_eff", 0)),
                 "month": r.get("month", ""),
+                # 图表用：按天压缩成 d/c/t/e，31 条也就几 KB
+                "days": [{"d": row["date"][5:], "c": round(row["amount"], 4),
+                          "t": int(row["tokens"]),
+                          "e": int(row.get("tokens_eff", 0))} for row in r.get("days", [])],
             }
         except Exception as e:
             payload = {"ok": False, "note": str(e), "today_cost": 0, "today_tokens": 0,
-                       "month_cost": 0, "month_tokens": 0, "month": ""}
+                       "today_tokens_eff": 0, "month_cost": 0, "month_tokens": 0,
+                       "month_tokens_eff": 0, "month": "", "days": []}
         self._usage = payload
         self._usage_at = now
         return payload

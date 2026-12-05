@@ -6,10 +6,17 @@ package com.lx04.panel;
 public class AppItem {
     public final String name;
     public final String label;
+    /** 侧边索引用的键：拉丁/拼音首字母（A–Z），其它归 "#"。 */
+    public final String idx;
 
     public AppItem(String name, String label) {
+        this(name, label, "");
+    }
+
+    public AppItem(String name, String label, String idx) {
         this.name = name;
         this.label = label;
+        this.idx = idx == null ? "" : idx;
     }
 
     /** 从 "Cursor.app" 或 "Cursor" 都能提取出 "Cursor"。 */

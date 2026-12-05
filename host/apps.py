@@ -20,6 +20,7 @@ import json
 import os
 import plistlib
 import subprocess
+import subprocess
 from typing import Dict, List, Set
 
 ROOTS = [
@@ -113,6 +114,60 @@ def _localized(app_path: str, bundle: str) -> str:
     return name or bundle
 
 
+Pinyin_SCRIPT = "/tmp/lx04_pinyin.jxa"
+PINYIN_JXA = """ObjC.import('Foundation');
+function run(argv) {
+  var out = [];
+  for (var i = 0; i < argv.length; i++) {
+    var s = $.NSString.alloc.initWithUTF8String(argv[i]);
+    out.push(ObjC.unwrap(s.stringByApplyingTransformReverse('Any-Latin; Latin-ASCII', false)));
+  }
+  return out.join('|');
+}
+"""
+
+
+def _pinyin_initials(labels):
+    """批量把中文名转成拼音首字母。
+
+    用 JXA 调 Foundation 的 CFStringTransform（系统自带，无需装包）：
+    天气 → tian qi → T。一次传所有名字，避免 98 次进程启动。
+    失败就返回空字典，调用方回退到"首字"分组。
+    """
+    if not labels:
+        return {}
+    try:
+        with open(Pinyin_SCRIPT, "w", encoding="utf-8") as f:
+            f.write(PINYIN_JXA)
+        out = subprocess.run(
+            ["osascript", "-l", "JavaScript", Pinyin_SCRIPT] + list(labels),
+            capture_output=True, text=True, timeout=20,
+        )
+        parts = (out.stdout or "").strip().split("|")
+        if len(parts) != len(labels):
+            return {}
+        return {label: _initial_of(parts[i]) for i, label in enumerate(labels)}
+    except Exception:
+        return {}
+
+
+def _initial_of(text: str) -> str:
+    t = (text or "").strip()
+    if not t:
+        return "#"
+    ch = t[0].upper()
+    return ch if ("A" <= ch <= "Z") else "#"
+
+
+def _index_key(label: str) -> str:
+    """拉丁开头的直接用首字母；中文留给 _pinyin_initials 补。"""
+    t = (label or "").strip()
+    if not t:
+        return "#"
+    ch = t[0].upper()
+    return ch if ("A" <= ch <= "Z") else ""
+
+
 def _vendor_of(label: str) -> str:
     """取显示名的第一个词作为候选厂商前缀（Adobe / Microsoft / Blackmagic …）。"""
     parts = label.split()
@@ -148,33 +203,56 @@ def list_apps_detailed(extra: List[str] = None) -> List[dict]:
         else:
             label = _localized(path, bundle)
             cache[path] = {"mtime": mtime, "label": label}
-        items.append({"name": bundle, "label": label, "vendor": _vendor_of(label)})
+        items.append({"name": bundle, "label": label, "vendor": _vendor_of(label),
+                      "idx": "", "_path": path})
 
     if extra:
         for name in extra:
             if name not in seen_names:
                 items.append({"name": name, "label": name, "vendor": ""})
 
-    # 只有被 ≥3 个应用共享的前缀才算"厂商"，其余保留完整名字
-    counts: Dict[str, int] = {}
+    # 只有被 ≥3 个应用共享的前缀才算"厂商"，剥掉后按厂商排队
+    counts = {}
     for it in items:
-        if it["vendor"]:
-            counts[it["vendor"]] = counts.get(it["vendor"], 0) + 1
+        v = it.get("vendor") or ""
+        if v:
+            counts[v] = counts.get(v, 0) + 1
     for it in items:
-        v = it["vendor"]
+        v = it.get("vendor") or ""
         if v and counts.get(v, 0) >= VENDOR_MIN:
             rest = it["label"][len(v):].strip()
             it["label"] = rest or it["label"]
+            it["vendor"] = v
         else:
-            it["vendor"] = ""      # 不算厂商的，前缀不参与排序
+            it["vendor"] = ""
+
+    # 首字母必须在"剥掉厂商前缀之后"算，否则 Adobe Lightroom → A 会排错组
+    label_cache = cache.get("__labels__", {})
+    for it in items:
+        it["idx"] = _index_key(it["label"]) or label_cache.get(it["label"], "")
+
+    need = sorted({it["label"] for it in items if not it["idx"]})
+    if need:
+        mapping = _pinyin_initials(need)
+        for label, idx in mapping.items():
+            label_cache[label] = idx
+        for it in items:
+            if not it["idx"]:
+                it["idx"] = mapping.get(it["label"], "#")
+    cache["__labels__"] = label_cache
 
     exclude = {x.strip() for x in os.environ.get("LX04_APP_EXCLUDE", "").split(",") if x.strip()}
     items = [it for it in items if it["label"] not in exclude and it["name"] not in exclude]
 
-    items.sort(key=lambda it: (it["vendor"].lower(), it["label"].lower()))
+    for it in items:
+        it.pop("_path", None)
+
+    # 按拼音首字母排序：侧边索引条要能单调跳转，不能按厂商排
+    items.sort(key=lambda it: (it["idx"] or "Z", it["label"].lower()))
 
     # 清掉已经不存在的路径，缓存别无限长
-    cache = {k: v for k, v in cache.items() if os.path.exists(k)}
+    cache = {k: v for k, v in cache.items()
+             if k == "__labels__" or os.path.exists(k)}
     _save_cache(cache)
 
     return items

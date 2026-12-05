@@ -84,12 +84,20 @@ def _sum_usage(entries) -> float:
     return total
 
 
-def _sum_tokens(entries) -> float:
-    """只累加 TOKEN 类；REQUEST 是调用次数，不算 token。"""
+def _sum_tokens(entries, effective: bool = False) -> float:
+    """累加 TOKEN 类。
+
+    effective=True 时排除 PROMPT_CACHE_HIT_TOKEN —— 缓存命中按极低单价计费，
+    混进总量会让"这个月用了 4 亿 token"看起来很吓人，实际只花了十几块。
+    REQUEST 是调用次数，永远不算 token。
+    """
     total = 0.0
     for model in entries or []:
         for u in (model.get("usage") or []):
-            if "TOKEN" not in str(u.get("type", "")).upper():
+            t = str(u.get("type", "")).upper()
+            if "TOKEN" not in t:
+                continue
+            if effective and "CACHE_HIT" in t:
                 continue
             try:
                 total += float(u.get("amount") or 0)
@@ -139,11 +147,13 @@ def fetch_month(year: int = None, month: int = None, use_cache: bool = True) -> 
             date = str(d.get("date") or "").strip()
             if not date:
                 continue
-            row = days.setdefault(date, {"date": date, "amount": 0.0, "tokens": 0.0})
+            row = days.setdefault(date, {"date": date, "amount": 0.0,
+                                         "tokens": 0.0, "tokens_eff": 0.0})
             if kind == "cost":
                 row["amount"] += _sum_usage(d.get("data"))
             else:
                 row["tokens"] += _sum_tokens(d.get("data"))
+                row["tokens_eff"] += _sum_tokens(d.get("data"), effective=True)
         ok_any = True
 
     rows = sorted(days.values(), key=lambda r: r["date"])
@@ -154,6 +164,7 @@ def fetch_month(year: int = None, month: int = None, use_cache: bool = True) -> 
         "days": rows,
         "cost": round(sum(r["amount"] for r in rows), 4),
         "tokens": int(sum(r["tokens"] for r in rows)),
+        "tokens_eff": int(sum(r.get("tokens_eff", 0) for r in rows)),
     }
     _cache["at"] = now
     _cache["value"] = result
@@ -166,7 +177,7 @@ def today_of(result: dict) -> dict:
     for r in result.get("days", []):
         if r["date"] == key:
             return r
-    return {"date": key, "amount": 0.0, "tokens": 0.0}
+    return {"date": key, "amount": 0.0, "tokens": 0.0, "tokens_eff": 0.0}
 
 
 if __name__ == "__main__":

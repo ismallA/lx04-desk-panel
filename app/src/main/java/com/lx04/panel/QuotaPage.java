@@ -24,6 +24,7 @@ public class QuotaPage extends LinearLayout {
     private TextView stateView;
     private TextView updatedView;
     private TextView usageView;
+    private Button chartBtn;
 
     private TextView micState;
     private Button micToggle;
@@ -73,14 +74,31 @@ public class QuotaPage extends LinearLayout {
         ulp.topMargin = 4;
         addView(updatedView, ulp);
 
+        LinearLayout usageRow = new LinearLayout(context);
+        usageRow.setOrientation(HORIZONTAL);
+        usageRow.setGravity(Gravity.CENTER_VERTICAL);
+        usageRow.setPadding(24, 0, 16, 0);
+        LayoutParams uslp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        uslp.topMargin = 10;
+        addView(usageRow, uslp);
+
         usageView = new TextView(context);
         usageView.setText("");
         usageView.setTextSize(13);
         usageView.setTextColor(Theme.DIM);
-        usageView.setGravity(Gravity.CENTER);
-        LayoutParams uslp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        uslp.topMargin = 10;
-        addView(usageView, uslp);
+        usageView.setSingleLine(true);
+        usageRow.addView(usageView, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        chartBtn = new Button(context);
+        chartBtn.setText("图表 ›");
+        chartBtn.setTextSize(12);
+        chartBtn.setAllCaps(false);
+        chartBtn.setMinWidth(0);
+        chartBtn.setMinimumWidth(0);
+        chartBtn.setPadding(20, 2, 20, 2);
+        LayoutParams cblp = new LayoutParams(LayoutParams.WRAP_CONTENT, 56);
+        cblp.leftMargin = 8;
+        usageRow.addView(chartBtn, cblp);
 
         // ---- 麦克风一行（不抢占主视觉）----
         LinearLayout micRow = new LinearLayout(context);
@@ -177,6 +195,11 @@ public class QuotaPage extends LinearLayout {
             stateView.setTextColor(Theme.DANGER);
         }
         updatedView.setText(updated == null ? "" : "更新于 " + updated);
+    }
+
+    /** 图表按钮点击（由 MainActivity 决定切到哪个页面）。 */
+    public void setOnChartClick(OnClickListener l) {
+        chartBtn.setOnClickListener(l);
     }
 
     /**
