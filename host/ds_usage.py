@@ -18,12 +18,16 @@
 import datetime
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
 BASE = "https://platform.deepseek.com/api/v0/"
 TOKEN_FILE = os.path.expanduser("~/.lx04_ds_user_token")
-TIMEOUT = 10.0
+TIMEOUT = 12.0
+CACHE_SECONDS = 300
+
+_cache = {"at": 0.0, "value": None}
 
 
 def load_token() -> str:
@@ -42,127 +46,118 @@ def _read(path: str) -> str:
         return ""
 
 
-def _looks_like_date(key: str) -> bool:
-    k = key.strip()
-    return len(k) >= 8 and k[:4].isdigit() and ("-" in k or "/" in k)
+def _headers(token: str) -> dict:
+    return {
+        "Authorization": "Bearer " + token,
+        "Cookie": "userToken=" + token,
+        "Referer": "https://platform.deepseek.com/",
+        "Accept": "application/json",
+        "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36"),
+    }
 
 
-def _num(v):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
+def _get_json(path: str, token: str, year: int, month: int) -> dict:
+    url = "%s%s?year=%d&month=%d" % (BASE, path, year, month)
+    req = urllib.request.Request(url, headers=_headers(token))
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        return json.loads(resp.read().decode("utf-8", "ignore"))
 
 
-def _walk(node, days: dict) -> None:
-    """宽松抽取：{date: {"amount": x, "tokens": y}}。"""
-    if isinstance(node, dict):
-        date_key = None
-        for k in node.keys():
-            if isinstance(k, str) and _looks_like_date(k):
-                date_key = k.strip().replace("/", "-")
-                break
-        if date_key is not None:
-            amount = tokens = None
-            for k, v in node.items():
-                if not isinstance(k, str):
-                    continue
-                lk = k.lower()
-                val = _num(v)
-                if val is None:
-                    continue
-                if "token" in lk:
-                    tokens = val if tokens is None else tokens + val
-                elif any(w in lk for w in ("amount", "cost", "fee", "money", "price")):
-                    amount = val if amount is None else amount + val
-            if amount is not None or tokens is not None:
-                d = days.setdefault(date_key, {"amount": 0.0, "tokens": 0.0})
-                if amount:
-                    d["amount"] += amount
-                if tokens:
-                    d["tokens"] += tokens
-        for v in node.values():
-            _walk(v, days)
-    elif isinstance(node, list):
-        for v in node:
-            _walk(v, days)
+def _biz_data(payload: dict):
+    """兼容 biz_data 是 dict 或 list[dict] 两种形态。"""
+    data = payload.get("data") or {}
+    biz = data.get("biz_data")
+    if isinstance(biz, list):
+        return biz[0] if biz else {}
+    return biz or {}
 
 
-def _fetch(token: str, path: str, year: int, month: int):
-    """按四种参数写法依次尝试，成功返回 (days, note)。"""
-    variants = [
-        "?month=%d-%d" % (year, month),
-        "?month=%d" % month,
-        "",
-        "?year=%d&month=%d" % (year, month),
-    ]
-    note = ""
-    for i, q in enumerate(variants):
-        url = BASE + path + q
-        req = urllib.request.Request(url, headers={
-            "Authorization": "Bearer " + token,
-            "Cookie": "userToken=" + token,
-            "Referer": "https://platform.deepseek.com/",
-            "Accept": "application/json",
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
-        })
-        try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-                body = resp.read().decode("utf-8", "ignore")
-        except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                return None, "TOKEN EXPIRED"
-            note = "HTTP %d" % e.code
-            continue
-        except Exception as e:
-            note = "HTTP FAIL: %s" % e
-            continue
-
-        try:
-            data = json.loads(body)
-        except ValueError:
-            note = "NOT JSON"
-            continue
-
-        days: dict = {}
-        _walk(data, days)
-        if days:
-            return days, "VARIANT %d OK" % i
-        note = "PARSE EMPTY"
-    return None, note or "FAIL"
+def _sum_usage(entries) -> float:
+    total = 0.0
+    for model in entries or []:
+        for u in (model.get("usage") or []):
+            try:
+                total += float(u.get("amount") or 0)
+            except (TypeError, ValueError):
+                pass
+    return total
 
 
-def fetch_month(year: int = None, month: int = None) -> dict:
-    """返回 {"days": [...], "cost": 总金额, "tokens": 总token, "ok": bool, "note": str}。"""
+def _sum_tokens(entries) -> float:
+    """只累加 TOKEN 类；REQUEST 是调用次数，不算 token。"""
+    total = 0.0
+    for model in entries or []:
+        for u in (model.get("usage") or []):
+            if "TOKEN" not in str(u.get("type", "")).upper():
+                continue
+            try:
+                total += float(u.get("amount") or 0)
+            except (TypeError, ValueError):
+                pass
+    return total
+
+
+def fetch_month(year: int = None, month: int = None, use_cache: bool = True) -> dict:
+    """返回 {"ok","note","days":[{date,amount,tokens}],"cost","tokens","month"}。
+
+    失败不抛异常：ok=False + note 说明原因（面板据此显示灰字提示）。
+    """
+    now = time.time()
+    if use_cache and _cache["value"] and now - _cache["at"] < CACHE_SECONDS:
+        return _cache["value"]
+
     token = load_token()
     if not token:
-        return {"ok": False, "note": "NO USAGE TOKEN", "days": [], "cost": 0.0, "tokens": 0.0}
+        return {"ok": False, "note": "NO USAGE TOKEN", "days": [], "cost": 0.0,
+                "tokens": 0, "month": ""}
 
     today = datetime.date.today()
     year = year or today.year
     month = month or today.month
+    month_str = "%d-%02d" % (year, month)
 
-    merged: dict = {}
+    days: dict = {}
     notes = []
-    for path in ("usage/cost", "usage/amount"):
-        days, note = _fetch(token, path, year, month)
-        notes.append("%s:%s" % (path.split("/")[-1], note))
-        if not days:
-            continue
-        for date, d in days.items():
-            m = merged.setdefault(date, {"date": date, "amount": 0.0, "tokens": 0.0})
-            m["amount"] += d["amount"]
-            m["tokens"] += d["tokens"]
+    ok_any = False
 
-    rows = sorted(merged.values(), key=lambda r: r["date"])
-    return {
-        "ok": bool(rows),
-        "note": "; ".join(notes),
-        "month": "%d-%02d" % (year, month),
+    for path, kind in (("usage/cost", "cost"), ("usage/amount", "tokens")):
+        try:
+            payload = _get_json(path, token, year, month)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return {"ok": False, "note": "TOKEN EXPIRED", "days": [], "cost": 0.0,
+                        "tokens": 0, "month": month_str}
+            notes.append("%s: HTTP %d" % (kind, e.code))
+            continue
+        except Exception as e:
+            notes.append("%s: %s" % (kind, e))
+            continue
+
+        biz = _biz_data(payload)
+        for d in (biz.get("days") or []):
+            date = str(d.get("date") or "").strip()
+            if not date:
+                continue
+            row = days.setdefault(date, {"date": date, "amount": 0.0, "tokens": 0.0})
+            if kind == "cost":
+                row["amount"] += _sum_usage(d.get("data"))
+            else:
+                row["tokens"] += _sum_tokens(d.get("data"))
+        ok_any = True
+
+    rows = sorted(days.values(), key=lambda r: r["date"])
+    result = {
+        "ok": ok_any and bool(rows),
+        "note": "; ".join(notes) if notes else ("OK" if ok_any else "FAIL"),
+        "month": month_str,
         "days": rows,
         "cost": round(sum(r["amount"] for r in rows), 4),
         "tokens": int(sum(r["tokens"] for r in rows)),
     }
+    _cache["at"] = now
+    _cache["value"] = result
+    return result
 
 
 def today_of(result: dict) -> dict:
