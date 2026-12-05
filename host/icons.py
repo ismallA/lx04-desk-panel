@@ -114,11 +114,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             pass
 
 
-def start_server(app_paths: Dict[str, str]) -> threading.Thread:
+def start_server(app_paths: Dict[str, str], bind: str = "127.0.0.1") -> threading.Thread:
     """在后台线程起 HTTP 服务。app_paths 预留给未来的名字查找。"""
     _Handler.app_paths = app_paths or {}
     socketserver.TCPServer.allow_reuse_address = True
-    httpd = socketserver.ThreadingTCPServer(("127.0.0.1", PORT), _Handler)
+    httpd = socketserver.ThreadingTCPServer((bind, PORT), _Handler)
     httpd.daemon_threads = True
     t = threading.Thread(target=httpd.serve_forever, name="icons", daemon=True)
     t.start()

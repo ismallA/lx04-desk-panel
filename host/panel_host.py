@@ -46,6 +46,7 @@ class Host:
         self.args = args
         self.adb = args.adb
         self.serial = args.serial
+        self.connect_host = "127.0.0.1"   # --direct 时改成设备 IP
         self.dry_run = args.dry_run
         self.level = args.log_level
 
@@ -65,7 +66,44 @@ class Host:
             raise RuntimeError("adb %s 失败: %s" % (" ".join(cmd), r.stderr.strip()))
         return r.stdout.strip()
 
+    def lan_ip(self) -> str:
+        """取本机在局域网里的 IP（用于 WiFi 模式下让设备来取图标）。"""
+        import socket as _s
+        try:
+            sk = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+            sk.settimeout(0.5)
+            sk.connect(("223.5.5.5", 53))   # 不会真的发包，只为让系统选出口网卡
+            ip = sk.getsockname()[0]
+            sk.close()
+            return ip
+        except Exception:
+            return "127.0.0.1"
+
+    def resolve_direct(self) -> None:
+        """WiFi 模式：算出设备 IP，后续两条通道都直连它，不再建 adb forward。"""
+        target = self.args.direct
+        if not target:
+            return
+        if target == "auto":
+            try:
+                out = self.adb_run("shell", "ip -4 addr show wlan0")
+                import re as _re
+                m = _re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out or "")
+                target = m.group(1) if m else ""
+            except Exception as e:
+                log("自动取设备 IP 失败: %s" % e)
+                target = ""
+        if not target:
+            log("--direct 没拿到有效 IP，回退到 adb 转发模式")
+            self.args.direct = ""
+            return
+        self.connect_host = target
+        log("WiFi 直连模式：%s:%d/%d（不建 adb forward）" % (target, AUDIO_PORT, CTRL_PORT))
+
     def setup_forward(self) -> None:
+        if self.args.direct:
+            log("WiFi 直连模式，跳过 adb forward/reverse")
+            return
         if self.args.skip_adb:
             log("跳过 adb forward（--skip-adb），假定端口已就绪")
             return
@@ -138,7 +176,9 @@ class Host:
         except Exception as e:
             log("枚举应用失败: %s" % e)
             items = []
-        self.send({"type": "apps", "list": items})
+        base = "http://%s:%d/icon?p=" % (self.lan_ip() if self.args.direct else "127.0.0.1",
+                                          icons.PORT)
+        self.send({"type": "apps", "list": items, "icon_base": base})
         log("已推送 %d 个应用" % len(items))
 
     def usage_cached(self) -> dict:
@@ -217,7 +257,7 @@ class Host:
         """控制通道：连上后推应用列表和额度，然后读音箱发来的事件。"""
         while not self.stop_event.is_set():
             try:
-                s = socket.create_connection(("127.0.0.1", CTRL_PORT), timeout=5)
+                s = socket.create_connection((self.connect_host, CTRL_PORT), timeout=5)
             except OSError as e:
                 log("控制通道连接失败 (%s)，2s 后重试" % e)
                 self.stop_event.wait(2)
@@ -284,7 +324,7 @@ class Host:
         dsp = MicDSP(enabled=not getattr(self.args, "no_dsp", False))
         while not self.stop_event.is_set():
             try:
-                s = socket.create_connection(("127.0.0.1", AUDIO_PORT), timeout=5)
+                s = socket.create_connection((self.connect_host, AUDIO_PORT), timeout=5)
             except OSError:
                 self.stop_event.wait(2)
                 continue
@@ -347,7 +387,12 @@ class Host:
             log("警告：adb 未检测到设备。确认已开 USB 调试并授权。")
             log("仍会继续尝试（可能设备稍后接入）。转发看护每 5 秒会自动补 adb forward。")
 
-        icons.start_server({})
+        self.resolve_direct()
+        if self.args.direct:
+            # 图标服务也要能被设备访问：WiFi 模式下监听所有网卡
+            icons.start_server({}, bind="0.0.0.0" if self.args.direct else "127.0.0.1")
+        else:
+            icons.start_server({})
         log("图标服务已启动 http://127.0.0.1:%d/icon" % icons.PORT)
 
         self.setup_forward()
@@ -412,6 +457,9 @@ def main() -> int:
     p.add_argument("--dry-run", action="store_true", help="只打印 open 命令，不真启动")
     p.add_argument("--once", action="store_true", help="跑 6 秒就退出，用于验证链路")
     p.add_argument("--log-level", default="info", choices=["info", "debug"])
+    p.add_argument("--direct", nargs="?", const="auto", default="",
+                   help="WiFi 直连设备，不走 adb（音箱需与 Mac 同一局域网）。"
+                        "--direct 自动从 adb 读设备 IP，或 --direct 192.168.8.56 指定")
     p.add_argument("--skip-adb", action="store_true",
                    help="跳过 adb（桌面自测：用假设备模拟音箱端）")
     args = p.parse_args()

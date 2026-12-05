@@ -109,7 +109,14 @@ public class LaunchPage extends LinearLayout {
         });
     }
 
-    /** 收到 Mac 的 {"type":"apps","list":[{"name":…,"label":…}, …]} 后调用。 */
+    /** 收到 Mac 的 {"type":"apps","list":[…], "icon_base":"http://…"} 后调用。 */
+    public void applyApps(JSONArray list, String iconBase) {
+        if (iconBase != null && iconBase.startsWith("http")) {
+            IconLoader.setBase(iconBase);
+        }
+        applyApps(list);
+    }
+
     public void applyApps(JSONArray list) {
         List<AppItem> next = new ArrayList<AppItem>();
         if (list != null) {

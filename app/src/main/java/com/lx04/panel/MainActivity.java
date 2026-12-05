@@ -205,7 +205,7 @@ public class MainActivity extends Activity {
     private void handle(JSONObject msg) {
         String type = msg.optString("type", "");
         if ("apps".equals(type)) {
-            launchPage.applyApps(msg.optJSONArray("list"));
+            launchPage.applyApps(msg.optJSONArray("list"), msg.optString("icon_base", ""));
         } else if ("quota".equals(type)) {
             quotaPage.update(
                     msg.optString("balance", ""),

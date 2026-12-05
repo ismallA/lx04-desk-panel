@@ -31,7 +31,13 @@ import java.util.concurrent.TimeUnit;
 final class IconLoader {
 
     private static final String TAG = "lx04.icons";
-    private static final String BASE = "http://127.0.0.1:17892/icon?p=";
+    private static final String DEFAULT_BASE = "http://127.0.0.1:17892/icon?p=";
+    private static String BASE = DEFAULT_BASE;
+
+    /** host 会在 apps 消息里下发图标基址（WiFi 直连时是 Mac 的局域网地址）。 */
+    static void setBase(String base) {
+        if (base != null && !base.isEmpty()) BASE = base;
+    }
 
     private static LruCache<String, Bitmap> mem;
     private static File diskDir;
