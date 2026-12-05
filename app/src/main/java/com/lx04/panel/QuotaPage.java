@@ -23,6 +23,7 @@ public class QuotaPage extends LinearLayout {
     private TextView balanceView;
     private TextView stateView;
     private TextView updatedView;
+    private TextView usageView;
 
     private TextView micState;
     private Button micToggle;
@@ -71,6 +72,15 @@ public class QuotaPage extends LinearLayout {
         LayoutParams ulp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         ulp.topMargin = 4;
         addView(updatedView, ulp);
+
+        usageView = new TextView(context);
+        usageView.setText("");
+        usageView.setTextSize(13);
+        usageView.setTextColor(Theme.DIM);
+        usageView.setGravity(Gravity.CENTER);
+        LayoutParams uslp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        uslp.topMargin = 10;
+        addView(usageView, uslp);
 
         // ---- 麦克风一行（不抢占主视觉）----
         LinearLayout micRow = new LinearLayout(context);
@@ -167,6 +177,16 @@ public class QuotaPage extends LinearLayout {
             stateView.setTextColor(Theme.DANGER);
         }
         updatedView.setText(updated == null ? "" : "更新于 " + updated);
+    }
+
+    /**
+     * 本月/今日用量。
+     * @param text 已经格式化好的文字
+     * @param ok   false 时用灰字（没配网页 token，属正常情况，别标红）
+     */
+    public void setUsage(String text, boolean ok) {
+        usageView.setText(text == null ? "" : text);
+        usageView.setTextColor(ok ? Theme.MUTED : Theme.DIM);
     }
 
     /** @param streaming 是否在推流 @param connected Mac 是否已连上音频通道 */

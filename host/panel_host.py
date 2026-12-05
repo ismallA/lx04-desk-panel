@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import apps
 import quota
+import ds_usage
 from audio_out import Speaker
 from mic_dsp import MicDSP
 
@@ -130,6 +131,34 @@ class Host:
         self.send({"type": "apps", "list": items})
         log("已推送 %d 个应用" % len(items))
 
+    def usage_cached(self) -> dict:
+        """本月用量，缓存 5 分钟。
+
+        用量接口是平台内部接口（用网页 userToken），比官方余额接口脆，
+        没必要每轮都问；失败了也只返回空数据，不影响余额显示。
+        """
+        now = time.time()
+        if getattr(self, "_usage", None) and now - self._usage_at < 300:
+            return self._usage
+        try:
+            r = ds_usage.fetch_month()
+            t = ds_usage.today_of(r)
+            payload = {
+                "ok": bool(r.get("ok")),
+                "note": r.get("note", ""),
+                "today_cost": round(t.get("amount", 0.0), 4),
+                "today_tokens": int(t.get("tokens", 0)),
+                "month_cost": round(r.get("cost", 0.0), 4),
+                "month_tokens": int(r.get("tokens", 0)),
+                "month": r.get("month", ""),
+            }
+        except Exception as e:
+            payload = {"ok": False, "note": str(e), "today_cost": 0, "today_tokens": 0,
+                       "month_cost": 0, "month_tokens": 0, "month": ""}
+        self._usage = payload
+        self._usage_at = now
+        return payload
+
     def push_quota(self) -> None:
         try:
             info = quota.fetch_balance()
@@ -140,11 +169,13 @@ class Host:
             self.send({"type": "quota", "balance": "", "available": False,
                        "reason": reason, "updated": time.strftime("%H:%M")})
             return
+        usage = self.usage_cached()
         self.send({
             "type": "quota",
             "balance": info["balance"],
             "available": info["available"],
             "reason": "ok",
+            "usage": usage,
             "updated": time.strftime("%H:%M"),
         })
         log("额度: %s %s (available=%s)" % (info["balance"], info["currency"], info["available"]))

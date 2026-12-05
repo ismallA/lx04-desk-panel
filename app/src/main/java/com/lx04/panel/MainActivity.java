@@ -185,6 +185,7 @@ public class MainActivity extends Activity {
                     msg.optBoolean("available", true),
                     msg.optString("updated", ""),
                     msg.optString("reason", "ok"));
+            applyUsage(msg.optJSONObject("usage"));
         } else if ("ping".equals(type)) {
             JSONObject pong = new JSONObject();
             try {
@@ -211,6 +212,41 @@ public class MainActivity extends Activity {
             am.cancel(pi);
             pi.cancel();
         }
+    }
+
+    /** 把用量对象渲染成一行小字：本月 ¥x.xx · y.yM tokens（今日 ¥z）。 */
+    private void applyUsage(JSONObject usage) {
+        if (quotaPage == null) return;
+        if (usage == null) {
+            quotaPage.setUsage("", false);
+            return;
+        }
+        if (!usage.optBoolean("ok", false)) {
+            String note = usage.optString("note", "");
+            boolean noToken = note.contains("NO USAGE TOKEN");
+            quotaPage.setUsage(noToken ? "用量：未配置网页令牌（可选）" : "用量：暂时取不到", false);
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("本月 ¥").append(fmtMoney(usage.optDouble("month_cost", 0)))
+          .append(" · ").append(fmtTokens(usage.optLong("month_tokens", 0)));
+        double todayCost = usage.optDouble("today_cost", 0);
+        long todayTokens = usage.optLong("today_tokens", 0);
+        if (todayTokens > 0 || todayCost > 0) {
+            sb.append("　今日 ¥").append(fmtMoney(todayCost))
+              .append(" · ").append(fmtTokens(todayTokens));
+        }
+        quotaPage.setUsage(sb.toString(), true);
+    }
+
+    private String fmtMoney(double v) {
+        return String.format(java.util.Locale.US, "%.2f", v);
+    }
+
+    private String fmtTokens(long n) {
+        if (n >= 1_000_000L) return String.format(java.util.Locale.US, "%.2fM", n / 1_000_000.0);
+        if (n >= 1_000L) return String.format(java.util.Locale.US, "%.1fK", n / 1_000.0);
+        return String.valueOf(n);
     }
 
     private void ensureMicPermission() {
