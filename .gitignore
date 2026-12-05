@@ -31,3 +31,11 @@ venv/
 .DS_Store
 .idea/
 *.swp
+
+# 凭据：绝不入库（DeepSeek key / 网页令牌 / 任何 .env）
+.env
+.env.*
+*_key
+*_token
+lx04_deepseek_key
+lx04_ds_user_token
