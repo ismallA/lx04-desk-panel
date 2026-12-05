@@ -30,7 +30,23 @@ jobs:
           echo "sdkmanager: $SDKMAN"
           yes | "$SDKMAN" --licenses > /dev/null 2>&1 || true
 
+      - name: 准备签名密钥
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 -d > /tmp/lx04.jks
+            echo "✅ 已写入固定签名密钥（版本间可覆盖安装）"
+          else
+            echo "⚠️ 没有 SIGNING_KEY secret，将使用默认 debug 签名"
+          fi
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+
       - name: 构建 debug APK
+        env:
+          LX04_KEYSTORE: /tmp/lx04.jks
+          LX04_KEYSTORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          LX04_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          LX04_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :app:assembleDebug --console=plain
 
       - name: 改成好认的文件名
