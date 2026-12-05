@@ -114,6 +114,27 @@ ls -l /tmp/x.raw    # 每秒应增长 96000 字节
 6. 点「开始推流」→ Mac 端音频通道有数据
 7. BlackHole 里能选到，Zoom 能用
 
+## 麦克风独占（最终结论）
+
+LX04 的麦克风同一时刻只服务一路采集，而真正持麦的不是小爱桌面，是 **init 服务 `mivpm`**
+（`/system/bin/MiVpmService`，定义在 `/vendor/etc/init/hw/init.project.rc`，`class late_start`）。
+它是常驻唤醒引擎，一直占着 16 kHz 采集，我们 48 kHz 那条只能拿到静音。
+
+要拿到麦克风，三处都要处理（都已在本机执行）：
+
+| 目标 | 做法 |
+|---|---|
+| 小爱桌面 | `mv /system/app/MicoLauncher/MicoLauncher.apk{,.disabled}` |
+| 小爱语音 | `mv /system/app/MicoVoip/MicoVoip.apk{,.disabled}` |
+| **唤醒引擎 mivpm** | 在 `/vendor/etc/init/hw/init.project.rc` 的 `service mivpm` 下加一行 `    disabled`，然后 `adb remount && adb push` + `restorecon` |
+
+实测效果（19.5 秒连续采集）：重复率 **8%**（此前 92–100%），逐秒峰值 60–437，不再中断。
+
+**回滚**：三处的 `.disabled` 改回原名，`init.project.rc` 用同目录的 `.bak` 覆盖，重启即可。
+
+> 代价：小爱唤醒词、语音交互、小爱桌面全部不可用。这是硬件限制 ——
+> 麦克风只有一路，给了面板就没法给唤醒引擎。
+
 ## 开机自启与桌面顺序
 
 官改 ROM 的开机行为（2026-12-05 实测）：
