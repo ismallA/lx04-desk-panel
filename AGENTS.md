@@ -23,9 +23,9 @@
 | 应用网格 + 点按启动 | 完成 | ❌ 未验证 |
 | 额度卡片 | 完成 | ❌ 未验证 |
 | Mac host | 完成 | ✅ 假音箱验证通过；音频链路实测 96000 B/s |
-| Gradle 工程 | 完成 | ❌ 未构建过 |
+| Gradle 工程 | 完成 | ✅ **已构建**：`:app:assembleDebug` 通过，APK 20,757 B，SHA256 `99b94a00…a72a10f`，targetSdk 28、零依赖、无 AndroidX |
 
-**这意味着**：Python 侧是能跑的，Android 侧只写了没编译。你（agent）的第一件事应该是把 `app/` 编译通过。
+**这意味着**：两侧都能跑起来了。Mac 侧假音箱验证过；Android 侧已首次编译通过（2026-12-05），下一步是装到真机上验证麦克风、应用网格、额度三块。
 
 ## 已知的设计取舍，别改回去
 
@@ -42,6 +42,26 @@
 scripts/dev.sh --build-only
 # 产物: app/build/outputs/apk/debug/app-debug.apk
 ```
+
+**2026-12-05 实测可用的构建环境（Apple Silicon Mac）**
+
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17
+export PATH="$JAVA_HOME/bin:$PATH"                    # gradle 8.7 可放任意目录
+export PATH="$HOME/lx04-backup/tools/gradle-8.7/bin:$PATH"
+# SDK: /opt/homebrew/share/android-commandlinetools
+#      需要 platforms;android-34 + build-tools;34.0.0 + platform-tools
+printf 'sdk.dir=/opt/homebrew/share/android-commandlinetools\n' > local.properties
+gradle :app:assembleDebug --console=plain
+```
+
+国内网络下列表/依赖下载都要走代理，给 gradle 加
+`-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=7890 -Dhttps.proxyHost=... -Dhttps.proxyPort=...`；
+`sdkmanager` 用 `JAVA_TOOL_OPTIONS` 传同样的参数。
+
+首次编译的坑：`LaunchPage` 用了 `ViewGroup.OnHierarchyChangeListener`
+但没 import `android.view.ViewGroup`，报 `cannot find symbol: class ViewGroup`，
+补 import 即过（commit `fc4b3f5`）。
 
 没有 `gradlew` 时：`gradle wrapper --gradle-version 8.7`，或用 Android Studio 打开一次。
 
