@@ -38,7 +38,7 @@ fi
 
 printf '%s' "$tok" > "$TOKEN_FILE"
 chmod 600 "$TOKEN_FILE"
-echo "已保存 $TOKEN_FILE（${#tok} 字符）"
+echo "已保存 ${TOKEN_FILE}（${#tok} 字符）"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../host"
 python3 - <<'PY'
