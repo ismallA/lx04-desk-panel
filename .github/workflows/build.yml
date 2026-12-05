@@ -19,7 +19,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      # GitHub 的 ubuntu runner 已预装 Android SDK；不要再装 setup-android
+      # （它会去拉已废弃的 tools 包，直接报 Failed to find package 'tools'）
+      - name: 接受 SDK 许可
+        run: |
+          SDKMAN=$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -1)
+          echo "sdkmanager: $SDKMAN"
+          yes | "$SDKMAN" --licenses > /dev/null 2>&1 || true
 
       - name: 构建 debug APK
         run: ./gradlew :app:assembleDebug --console=plain
