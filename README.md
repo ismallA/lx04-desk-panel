@@ -163,15 +163,21 @@ docs/                    协议、刷机备份、配置总览、路线图
 
 见 [docs/PROTOCOL.md](docs/PROTOCOL.md)：控制通道一行一个 JSON，音频通道裸 PCM。
 
-## 签名（想做成可无缝升级时需要）
+## 签名
 
-CI 现在用的是临时 debug 签名，够用但不适合长期分发。要稳定签名：
+CI 用固定密钥签名，**不同版本可以直接覆盖安装**。
 
-1. 本地生成密钥库：`keytool -genkey -v -keystore lx04.jks -alias lx04 -keyalg RSA -validity 10000`
-2. 转成 base64 存进仓库 Secrets（**不要提交进仓库**）：
-   `base64 -i lx04.jks | pbcopy` → Settings → Secrets → Actions 新建 `SIGNING_KEY`
-3. 再加 `KEY_STORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`
-4. 在 `app/build.gradle.kts` 里读这几个环境变量配 `signingConfigs`，workflow 里把它们注入
+- 密钥库在仓库外的 `~/.lx04-signing/lx04.jks`，base64 存进仓库 Secret `SIGNING_KEY`
+- 证书指纹（SHA-256）：`AE:4E:A5:C1:FA:96:A1:A0:BB:72:DE:8C:02:B1:D2:8D:D1:3C:86:01:F5:75:07:B9:12:40:4A:29:AE:BE:82:87`
+- 没有配 Secret 时自动回退到普通 debug 签名，不影响本地编译
+
+```bash
+# 想自己重新签名的话
+keytool -genkey -v -keystore lx04.jks -alias lx04 -keyalg RSA -validity 10000
+base64 -i lx04.jks | pbcopy     # → Settings → Secrets → SIGNING_KEY
+```
+
+> 密钥库丢了就再也无法覆盖升级（用户只能卸载重装），务必单独备份。
 
 ## 已知限制
 
