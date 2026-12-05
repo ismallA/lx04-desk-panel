@@ -69,6 +69,21 @@ python3 host/panel_host.py
 1. 点「推流」把麦克风送到 Mac（或勾「开机自启」让它自己开）
 2. Zoom / 会议软件里把麦克风选成 **BlackHole 2ch**
 
+## 传输方式（USB / WiFi 自动切换）
+
+```bash
+python3 host/panel_host.py           # 默认：先试 WiFi，不通自动退回 USB
+python3 host/panel_host.py --usb     # 强制 USB + adb 转发
+python3 host/panel_host.py --direct 192.168.8.56   # 强制 WiFi
+```
+
+- **WiFi 直连**：设备是 ServerSocket，本来就监听所有网卡，Mac 直接连它局域网 IP 即可，
+  App 端零改动。实测 48k 立体声 171 KB/s（理论 192）。
+- **自动降级**：探测不到 WiFi（或连了 5 次失败）就退回 adb 转发；USB 模式下每 60 秒
+  试一次 WiFi，通了自动升回无线。控制通道带 ping 探活，否则 WiFi 断了 socket 会一直卡在 `recv` 里。
+- 设备 IP 会变，建议在路由器给它做静态租约；最近一次成功连上的 IP 缓存在
+  `~/.lx04_device_ip`，纯无线启动时先用它。
+
 ## 配置（都可选）
 
 | 项 | 作用 | 不配会怎样 |

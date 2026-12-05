@@ -46,7 +46,9 @@ class Host:
         self.args = args
         self.adb = args.adb
         self.serial = args.serial
-        self.connect_host = "127.0.0.1"   # --direct 时改成设备 IP
+        self.connect_host = "127.0.0.1"   # WiFi 模式下是设备局域网 IP
+        self.mode = "usb"                 # "wifi" | "usb"
+        self._last_probe = 0.0
         self.dry_run = args.dry_run
         self.level = args.log_level
 
@@ -79,30 +81,96 @@ class Host:
         except Exception:
             return "127.0.0.1"
 
-    def resolve_direct(self) -> None:
-        """WiFi 模式：算出设备 IP，后续两条通道都直连它，不再建 adb forward。"""
-        target = self.args.direct
-        if not target:
-            return
-        if target == "auto":
+    IP_CACHE = os.path.expanduser("~/.lx04_device_ip")
+
+    def _cached_ip(self) -> str:
+        try:
+            with open(self.IP_CACHE, "r", encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def _save_ip(self, ip: str) -> None:
+        try:
+            with open(self.IP_CACHE, "w", encoding="utf-8") as f:
+                f.write(ip)
+        except OSError:
+            pass
+
+    def _adb_device_ip(self) -> str:
+        """USB 连着时顺手问一下设备 WiFi 地址。"""
+        try:
+            out = self.adb_run("shell", "ip -4 addr show wlan0")
+            import re as _re
+            m = _re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out or "")
+            return m.group(1) if m else ""
+        except Exception:
+            return ""
+
+    def _probe_wifi(self) -> str:
+        """尝试连一下设备的控制端口，通就返回 IP，不通返回空串。"""
+        cands = []
+        if self.args.direct and self.args.direct != "auto":
+            cands.append(self.args.direct)
+        cached = self._cached_ip()
+        if cached:
+            cands.append(cached)
+        adb_ip = self._adb_device_ip()
+        if adb_ip:
+            cands.append(adb_ip)
+
+        for ip in dict.fromkeys(cands):
             try:
-                out = self.adb_run("shell", "ip -4 addr show wlan0")
-                import re as _re
-                m = _re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out or "")
-                target = m.group(1) if m else ""
-            except Exception as e:
-                log("自动取设备 IP 失败: %s" % e)
-                target = ""
-        if not target:
-            log("--direct 没拿到有效 IP，回退到 adb 转发模式")
-            self.args.direct = ""
+                sk = socket.create_connection((ip, CTRL_PORT), timeout=2)
+                sk.close()
+                return ip
+            except OSError:
+                continue
+        return ""
+
+    def resolve_transport(self, force: bool = False) -> None:
+        """决定走 WiFi 还是 USB。
+
+        默认策略（自动）：USB 有 adb 转发这一条永远可用性强，但拖着线；
+        所以先探 WiFi，通就用 WiFi，不通就退回 adb 转发。
+        """
+        if self.args.usb:
+            self._use_usb()
             return
-        self.connect_host = target
-        log("WiFi 直连模式：%s:%d/%d（不建 adb forward）" % (target, AUDIO_PORT, CTRL_PORT))
+        if self.args.direct:
+            ip = self._probe_wifi()
+            if ip:
+                self._use_wifi(ip)
+            else:
+                log("--direct 指定的设备连不上，退回 USB 模式")
+                self._use_usb()
+            return
+
+        ip = self._probe_wifi()
+        if ip:
+            self._use_wifi(ip)
+        else:
+            self._use_usb()
+
+    def _use_wifi(self, ip: str) -> None:
+        changed = (self.mode != "wifi") or (self.connect_host != ip)
+        self.mode = "wifi"
+        self.connect_host = ip
+        self._save_ip(ip)
+        if changed or getattr(self, "_mode_logged", "") != "wifi":
+            log("传输方式：WiFi 直连 %s:%d（免线）" % (ip, CTRL_PORT))
+            self._mode_logged = "wifi"
+
+    def _use_usb(self) -> None:
+        if getattr(self, "_mode_logged", "") != "usb":
+            log("传输方式：USB + adb 转发（WiFi 不可用时走这条）")
+            self._mode_logged = "usb"
+        self.mode = "usb"
+        self.connect_host = "127.0.0.1"
+        self.setup_forward()
 
     def setup_forward(self) -> None:
-        if self.args.direct:
-            log("WiFi 直连模式，跳过 adb forward/reverse")
+        if self.mode == "wifi":
             return
         if self.args.skip_adb:
             log("跳过 adb forward（--skip-adb），假定端口已就绪")
@@ -127,7 +195,23 @@ class Host:
         while not self.stop_event.is_set():
             if self.stop_event.wait(5):
                 break
-            if self.args.skip_adb:
+            if self.mode == "usb" and not self.args.usb and not self.args.skip_adb:
+                # 每 60 秒试一次 WiFi：通了就升上去（比如之前 WiFi 掉过又恢复）
+                if time.time() - getattr(self, "_last_upgrade", 0) > 60:
+                    self._last_upgrade = time.time()
+                    ip = self._probe_wifi()
+                    if ip:
+                        log("WiFi 恢复（%s），切回无线传输" % ip)
+                        self._use_wifi(ip)
+                        # 让控制通道重连到新地址
+                        with self.ctrl_lock:
+                            if self.ctrl_sock is not None:
+                                try:
+                                    self.ctrl_sock.close()
+                                except OSError:
+                                    pass
+                        continue
+            if self.mode != "usb" or self.args.skip_adb:
                 continue
             try:
                 listing = self.adb_run("forward", "--list", check=False) or ""
@@ -176,8 +260,8 @@ class Host:
         except Exception as e:
             log("枚举应用失败: %s" % e)
             items = []
-        base = "http://%s:%d/icon?p=" % (self.lan_ip() if self.args.direct else "127.0.0.1",
-                                          icons.PORT)
+        base = "http://%s:%d/icon?p=" % (
+            self.lan_ip() if self.mode == "wifi" else "127.0.0.1", icons.PORT)
         self.send({"type": "apps", "list": items, "icon_base": base})
         log("已推送 %d 个应用" % len(items))
 
@@ -258,12 +342,25 @@ class Host:
         while not self.stop_event.is_set():
             try:
                 s = socket.create_connection((self.connect_host, CTRL_PORT), timeout=5)
+                self._fail_streak = 0
             except OSError as e:
                 log("控制通道连接失败 (%s)，2s 后重试" % e)
+                self._fail_streak = getattr(self, "_fail_streak", 0) + 1
+                # 连续 5 次（约 10 秒）连不上就重新探测：
+                # WiFi 掉了 → 退回 USB；USB 拔了但 WiFi 在 → 自动升到 WiFi。
+                # 15 秒内不重复探测，避免网络抖动时来回切换。
+                if self._fail_streak >= 5 and time.time() - self._last_probe > 15:
+                    self._last_probe = time.time()
+                    self._fail_streak = 0
+                    log("连续连接失败，重新选择传输方式…")
+                    try:
+                        self.resolve_transport()
+                    except Exception as e2:
+                        log("切换传输失败: %s" % e2)
                 self.stop_event.wait(2)
                 continue
 
-            s.settimeout(None)
+            s.settimeout(15)
             with self.ctrl_lock:
                 if self.ctrl_sock is not None:
                     try:
@@ -279,7 +376,22 @@ class Host:
             buf = b""
             try:
                 while not self.stop_event.is_set():
-                    chunk = s.recv(4096)
+                    try:
+                        chunk = s.recv(4096)
+                    except socket.timeout:
+                        # 空闲 15 秒发个 ping：WiFi 断了的话，socket 不会自己报错，
+                        # 只会一直卡在 recv 里 —— 没有探活就永远发现不了掉线。
+                        if not self.send({"type": "ping"}):
+                            log("控制通道探活失败，重连")
+                            break
+                        try:
+                            s.settimeout(5)
+                            chunk = s.recv(4096)
+                        except socket.timeout:
+                            log("控制通道无响应（WiFi 可能已断），重连")
+                            break
+                        finally:
+                            s.settimeout(15)
                     if not chunk:
                         break
                     buf += chunk
@@ -387,15 +499,10 @@ class Host:
             log("警告：adb 未检测到设备。确认已开 USB 调试并授权。")
             log("仍会继续尝试（可能设备稍后接入）。转发看护每 5 秒会自动补 adb forward。")
 
-        self.resolve_direct()
-        if self.args.direct:
-            # 图标服务也要能被设备访问：WiFi 模式下监听所有网卡
-            icons.start_server({}, bind="0.0.0.0" if self.args.direct else "127.0.0.1")
-        else:
-            icons.start_server({})
+        self.resolve_transport()
+        # WiFi 模式下设备要能反过来取图标，服务监听所有网卡
+        icons.start_server({}, bind="0.0.0.0" if self.mode == "wifi" else "127.0.0.1")
         log("图标服务已启动 http://127.0.0.1:%d/icon" % icons.PORT)
-
-        self.setup_forward()
 
         threads = [
             threading.Thread(target=self.ctrl_loop, name="ctrl", daemon=True),
@@ -458,8 +565,9 @@ def main() -> int:
     p.add_argument("--once", action="store_true", help="跑 6 秒就退出，用于验证链路")
     p.add_argument("--log-level", default="info", choices=["info", "debug"])
     p.add_argument("--direct", nargs="?", const="auto", default="",
-                   help="WiFi 直连设备，不走 adb（音箱需与 Mac 同一局域网）。"
-                        "--direct 自动从 adb 读设备 IP，或 --direct 192.168.8.56 指定")
+                   help="强制 WiFi 直连（不走 adb）。不带值则从 adb 或缓存读设备 IP")
+    p.add_argument("--usb", action="store_true",
+                   help="强制 USB + adb 转发（默认是自动：先试 WiFi，失败退回 USB）")
     p.add_argument("--skip-adb", action="store_true",
                    help="跳过 adb（桌面自测：用假设备模拟音箱端）")
     args = p.parse_args()
