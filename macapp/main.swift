@@ -620,7 +620,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workQueue.async {
             let running = serviceRunning()
             let loaded = serviceLoaded()
-            let reachable: Bool? = probeIP.isEmpty ? nil : portOpen(probeIP, 17890)
+            // 17891 = 控制通道（能连上说明面板活着）。17890 是音频口，
+            // 反复重连时 accept 队列可能塞满，用它判断会误报"未响应"。
+            let reachable: Bool? = probeIP.isEmpty
+                ? nil
+                : (portOpen(probeIP, 17891) || portOpen(probeIP, 17890))
             let logText = self.readLogTail()
             DispatchQueue.main.async {
                 self.refreshing = false
