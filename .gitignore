@@ -39,3 +39,7 @@ venv/
 *_token
 lx04_deepseek_key
 lx04_ds_user_token
+
+# Mac 应用构建产物
+dist/
+macapp/AppIcon.iconset/

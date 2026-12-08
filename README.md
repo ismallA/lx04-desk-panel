@@ -87,7 +87,29 @@ python3 host/panel_host.py
 1. 点「推流」把麦克风送到 Mac（或勾「开机自启」让它自己开）
 2. Zoom / 会议软件里把麦克风选成 **BlackHole 2ch**
 
-## Mac 端安装（开机自启）
+## Mac 端：装 App（推荐）
+
+去 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下 `LX04Panel-x.y.z.dmg`，
+拖进「应用程序」，打开即可。界面里能配置：
+
+- **连接方式**：自动（优先 WiFi）/ 固定 WiFi IP / USB adb；「通过 adb 检测」会自动读音箱 IP
+- **DeepSeek 余额 Key**（`sk-` 开头）和 **用量令牌**（网页 userToken，可选）
+- **开机自启动**：勾上就注册成 launchd 服务，登录后自动跑、崩了自动拉起
+- 底部实时显示服务状态、音箱是否可达，以及最近日志
+
+> App 是 ad-hoc 签名、未做公证。首次打开如果被拦，右键 → 打开，或
+> `xattr -dr com.apple.quarantine "/Applications/LX04 Panel.app"`。
+
+自己从源码构建：
+
+```bash
+./scripts/build_macos_app.sh --dmg     # → dist/LX04Panel-x.y.z.dmg
+```
+
+## Mac 端：脚本安装（命令行）
+
+不想装 App 的话，脚本方式等价：
+
 
 音箱那一半是 APK，Mac 这一半是个 Python 进程。装成系统服务，**开机自动起、崩了自动拉起**：
 

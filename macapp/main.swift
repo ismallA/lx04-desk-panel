@@ -1,0 +1,583 @@
+// LX04 Panel —— Mac 端设置面板
+//
+// 做三件事：
+//   1. 配置连接方式（自动 / 固定 WiFi IP / USB adb）和两个 DeepSeek 令牌
+//   2. 把 host/panel_host.py 注册成 launchd 服务（可选开机自启）
+//   3. 显示服务状态、打开日志
+//
+// 纯 AppKit、程序化 UI，无第三方依赖，用 swiftc 直接编译成 .app。
+
+import Cocoa
+
+let kLabel = "com.ismall.lx04-host"
+let kAppDir = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/LX04Panel")
+let kConfig = kAppDir.appendingPathComponent("config.json")
+let kPlist = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/LaunchAgents/\(kLabel).plist")
+let kLog = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/lx04-host.log")
+let kKeyFile = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent(".lx04_deepseek_key")
+let kTokenFile = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent(".lx04_ds_user_token")
+
+// MARK: - 小工具
+
+func run(_ launchPath: String, _ args: [String]) -> (Int32, String) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: launchPath)
+    p.arguments = args
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = out
+    do { try p.run() } catch { return (-1, "\(error)") }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+}
+
+func which(_ name: String) -> String? {
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        let p = "\(dir)/\(name)"
+        if FileManager.default.isExecutableFile(atPath: p) { return p }
+    }
+    return nil
+}
+
+func pythonPath() -> String {
+    for p in ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"] {
+        if FileManager.default.isExecutableFile(atPath: p) { return p }
+    }
+    return "/usr/bin/python3"
+}
+
+/// 服务是否在跑
+func serviceRunning() -> Bool {
+    let (code, out) = run("/bin/launchctl", ["print", "gui/\(getuid())/\(kLabel)"])
+    return code == 0 && out.contains("state = running")
+}
+
+func serviceLoaded() -> Bool {
+    let (code, _) = run("/bin/launchctl", ["print", "gui/\(getuid())/\(kLabel)"])
+    return code == 0
+}
+
+/// 端口能不能连上（判断音箱是否可达）
+func portOpen(_ host: String, _ port: UInt16, timeout: Double = 1.5) -> Bool {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    if fd < 0 { return false }
+    defer { close(fd) }
+    var tv = timeval(tv_sec: Int(timeout), tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr.s_addr = inet_addr(host)
+    let r = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    return r == 0
+}
+
+func setSecret(_ url: URL, _ value: String) throws {
+    let dir = url.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try value.write(to: url, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+}
+
+func secretStatus(_ url: URL) -> String {
+    guard let v = try? String(contentsOf: url, encoding: .utf8) else { return "未配置" }
+    let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.isEmpty { return "未配置" }
+    return "已配置（\(t.count) 字符）"
+}
+
+// MARK: - 配置
+
+struct Config {
+    var mode = "auto"       // auto | wifi | usb
+    var ip = ""
+    var autoStart = true
+
+    static func load() -> Config {
+        var c = Config()
+        if let d = try? Data(contentsOf: kConfig),
+           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            c.mode = o["mode"] as? String ?? "auto"
+            c.ip = o["ip"] as? String ?? ""
+            c.autoStart = o["autoStart"] as? Bool ?? true
+        } else {
+            // 第一次打开：用 host 上次记住的设备 IP 播种，省得手填
+            let cached = URL(fileURLWithPath: NSHomeDirectory() + "/.lx04_device_ip")
+            if let ip = try? String(contentsOf: cached, encoding: .utf8) {
+                c.ip = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return c
+    }
+
+    func save() {
+        try? FileManager.default.createDirectory(at: kAppDir, withIntermediateDirectories: true)
+        let o: [String: Any] = ["mode": mode, "ip": ip, "autoStart": autoStart]
+        if let d = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted]) {
+            try? d.write(to: kConfig)
+        }
+    }
+}
+
+// MARK: - 主窗口
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    var config = Config.load()
+
+    // 连接方式
+    var modePop: NSPopUpButton!
+    var ipField: NSTextField!
+    var detectBtn: NSButton!
+    var connHint: NSTextField!
+
+    // 令牌
+    var keyField: NSSecureTextField!
+    var keyStatus: NSTextField!
+    var tokenField: NSSecureTextField!
+    var tokenStatus: NSTextField!
+
+    // 启动
+    var autoStartBox: NSButton!
+
+    // 状态
+    var statusLabel: NSTextField!
+    var statusDot: NSTextField!
+    var logView: NSTextView!
+    var timer: Timer?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        buildUI()
+        loadConfigIntoUI()
+        refreshStatus()
+        timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { _ in
+            self.refreshStatus()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+
+    // MARK: UI
+
+    func label(_ s: String, size: CGFloat = 12, bold: Bool = false, color: NSColor = .labelColor) -> NSTextField {
+        let l = NSTextField(labelWithString: s)
+        l.font = bold ? .boldSystemFont(ofSize: size) : .systemFont(ofSize: size)
+        l.textColor = color
+        return l
+    }
+
+    func buildUI() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 700),
+                          styleMask: [.titled, .closable, .miniaturizable],
+                          backing: .buffered, defer: false)
+        window.title = "LX04 Panel 设置"
+        window.center()
+
+        let root = NSStackView()
+        root.orientation = .vertical
+        root.alignment = .leading
+        root.spacing = 10
+        root.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+
+        // ---- 标题 ----
+        root.addArrangedSubview(label("LX04 桌面面板 · Mac 端", size: 18, bold: true))
+        root.addArrangedSubview(label("音箱是 APK，Mac 这边负责推应用列表、图标、余额和麦克风。",
+                                      size: 11, color: .secondaryLabelColor))
+
+        root.addArrangedSubview(NSBox.separator())
+
+        // ---- 连接方式 ----
+        root.addArrangedSubview(label("连接方式", size: 13, bold: true))
+        modePop = NSPopUpButton()
+        modePop.addItems(withTitles: ["自动（优先 WiFi，失败退回 USB）", "固定 WiFi IP", "USB / adb"])
+        modePop.target = self
+        modePop.action = #selector(modeChanged)
+        root.addArrangedSubview(modePop)
+
+        let ipRow = NSStackView()
+        ipRow.orientation = .horizontal
+        ipRow.spacing = 8
+        ipRow.addArrangedSubview(label("音箱 IP", size: 12))
+        ipField = NSTextField(string: "")
+        ipField.placeholderString = "192.168.8.56"
+        ipField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        ipRow.addArrangedSubview(ipField)
+        detectBtn = NSButton(title: "通过 adb 检测", target: self, action: #selector(detectViaAdb))
+        ipRow.addArrangedSubview(detectBtn)
+        root.addArrangedSubview(ipRow)
+
+        connHint = label("", size: 11, color: .secondaryLabelColor)
+        root.addArrangedSubview(connHint)
+
+        root.addArrangedSubview(NSBox.separator())
+
+        // ---- DeepSeek ----
+        root.addArrangedSubview(label("DeepSeek", size: 13, bold: true))
+
+        let keyRow = NSStackView()
+        keyRow.orientation = .horizontal
+        keyRow.spacing = 8
+        let keyLbl = label("余额 Key", size: 12)
+        keyLbl.widthAnchor.constraint(equalToConstant: 82).isActive = true
+        keyRow.addArrangedSubview(keyLbl)
+        keyField = NSSecureTextField()
+        keyField.placeholderString = "sk-…（官方 API Key，用于查余额）"
+        keyField.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        keyRow.addArrangedSubview(keyField)
+        let keySave = NSButton(title: "保存", target: self, action: #selector(saveKey))
+        keyRow.addArrangedSubview(keySave)
+        root.addArrangedSubview(keyRow)
+        keyStatus = label("", size: 11, color: .secondaryLabelColor)
+        root.addArrangedSubview(keyStatus)
+
+        let tokenRow = NSStackView()
+        tokenRow.orientation = .horizontal
+        tokenRow.spacing = 8
+        let tokLbl = label("用量令牌", size: 12)
+        tokLbl.widthAnchor.constraint(equalToConstant: 82).isActive = true
+        tokenRow.addArrangedSubview(tokLbl)
+        tokenField = NSSecureTextField()
+        tokenField.placeholderString = "网页 userToken（可选，用于查用量）"
+        tokenField.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        tokenRow.addArrangedSubview(tokenField)
+        let tokSave = NSButton(title: "保存", target: self, action: #selector(saveToken))
+        tokenRow.addArrangedSubview(tokSave)
+        root.addArrangedSubview(tokenRow)
+        tokenStatus = label("", size: 11, color: .secondaryLabelColor)
+        root.addArrangedSubview(tokenStatus)
+
+        let helpBtn = NSButton(title: "用量令牌怎么取？", target: self, action: #selector(showTokenHelp))
+        helpBtn.isBordered = false
+        helpBtn.contentTintColor = .linkColor
+        root.addArrangedSubview(helpBtn)
+
+        root.addArrangedSubview(NSBox.separator())
+
+        // ---- 启动 ----
+        autoStartBox = NSButton(checkboxWithTitle: "开机自启动（登录后自动运行，崩溃自动拉起）",
+                                target: self, action: #selector(toggleAutoStart))
+        root.addArrangedSubview(autoStartBox)
+
+        let btnRow = NSStackView()
+        btnRow.orientation = .horizontal
+        btnRow.spacing = 8
+        btnRow.addArrangedSubview(NSButton(title: "保存并应用", target: self, action: #selector(applyAll)))
+        btnRow.addArrangedSubview(NSButton(title: "启动服务", target: self, action: #selector(startService)))
+        btnRow.addArrangedSubview(NSButton(title: "停止服务", target: self, action: #selector(stopService)))
+        btnRow.addArrangedSubview(NSButton(title: "打开日志", target: self, action: #selector(openLog)))
+        root.addArrangedSubview(btnRow)
+
+        root.addArrangedSubview(NSBox.separator())
+
+        // ---- 状态 ----
+        let statusRow = NSStackView()
+        statusRow.orientation = .horizontal
+        statusRow.spacing = 6
+        statusDot = label("●", size: 14, color: .systemGray)
+        statusRow.addArrangedSubview(statusDot)
+        statusLabel = label("检查中…", size: 12)
+        statusRow.addArrangedSubview(statusLabel)
+        root.addArrangedSubview(statusRow)
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        scroll.widthAnchor.constraint(equalToConstant: 532).isActive = true
+        logView = NSTextView()
+        logView.isEditable = false
+        logView.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        scroll.documentView = logView
+        root.addArrangedSubview(scroll)
+
+        window.contentView = root
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: 读写
+
+    func loadConfigIntoUI() {
+        modePop.selectItem(at: config.mode == "wifi" ? 1 : (config.mode == "usb" ? 2 : 0))
+        ipField.stringValue = config.ip
+        autoStartBox.state = config.autoStart ? .on : .off
+        keyStatus.stringValue = "余额 Key：" + secretStatus(kKeyFile)
+        tokenStatus.stringValue = "用量令牌：" + secretStatus(kTokenFile)
+        keyField.stringValue = ""
+        tokenField.stringValue = ""
+        updateModeUI()
+    }
+
+    func updateModeUI() {
+        let isWifi = modePop.indexOfSelectedItem == 1
+        ipField.isEnabled = isWifi
+        detectBtn.isEnabled = modePop.indexOfSelectedItem != 2
+        switch modePop.indexOfSelectedItem {
+        case 0: connHint.stringValue = "开机时先试 WiFi，连不上自动退回 USB（需要插线 + adb）"
+        case 1: connHint.stringValue = "固定连这个 IP；建议在路由器给音箱做静态租约"
+        default: connHint.stringValue = "只走 USB，需要数据线 + 已开 USB 调试"
+        }
+    }
+
+    @objc func modeChanged() { updateModeUI() }
+
+    @objc func showTokenHelp() {
+        let a = NSAlert()
+        a.messageText = "怎么拿用量令牌"
+        a.informativeText = """
+        1. Chrome 登录 platform.deepseek.com
+        2. 打开开发者工具 → Console，执行：
+           localStorage.getItem('userToken')
+        3. 复制返回的那串（约 64 字符）粘到上面
+
+        这是网页内部令牌，约 30 天过期，过期后重取即可。
+        余额用的是官方 API Key，不受影响。
+        """
+        a.addButton(withTitle: "好")
+        a.runModal()
+    }
+
+    @objc func saveKey() {
+        let v = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !v.isEmpty else { NSSound.beep(); return }
+        if !v.hasPrefix("sk-") {
+            let a = NSAlert()
+            a.messageText = "余额 Key 应该以 sk- 开头"
+            a.informativeText = "官方 API Key 形如 sk-xxxxxxxx。你填的看起来不像，确定要保存吗？"
+            a.addButton(withTitle: "仍然保存")
+            a.addButton(withTitle: "取消")
+            if a.runModal() != .alertFirstButtonReturn { return }
+        }
+        do {
+            try setSecret(kKeyFile, v)
+            keyField.stringValue = ""
+            keyStatus.stringValue = "余额 Key：" + secretStatus(kKeyFile)
+            restartService()
+        } catch {
+            alert("保存失败", "\(error.localizedDescription)")
+        }
+    }
+
+    @objc func saveToken() {
+        let v = tokenField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !v.isEmpty else { NSSound.beep(); return }
+        do {
+            try setSecret(kTokenFile, v)
+            tokenField.stringValue = ""
+            tokenStatus.stringValue = "用量令牌：" + secretStatus(kTokenFile)
+            restartService()
+        } catch {
+            alert("保存失败", "\(error.localizedDescription)")
+        }
+    }
+
+    @objc func toggleAutoStart() {
+        config.autoStart = autoStartBox.state == .on
+    }
+
+    @objc func detectViaAdb() {
+        guard let adb = which("adb") else {
+            alert("找不到 adb", "装了 Android Platform Tools 才能用这个功能。\n也可以直接手填音箱 IP。")
+            return
+        }
+        let (code, out) = run(adb, ["devices"])
+        let devices = out.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasSuffix("device") && !$0.contains("List of devices") }
+        guard code == 0, !devices.isEmpty else {
+            alert("没检测到设备", "用数据线连上音箱、打开 USB 调试后重试。\n（纯 WiFi 场景直接手填 IP 就行）")
+            return
+        }
+        let (c2, o2) = run(adb, ["shell", "ip", "-4", "addr", "show", "wlan0"])
+        if c2 == 0, let ip = firstIP(o2) {
+            ipField.stringValue = ip
+            config.ip = ip
+            connHint.stringValue = "检测到设备：\(ip)"
+            NSSound(named: "Glass")?.play()
+        } else {
+            alert("读不到 WiFi 地址", "设备连上了但读不到 wlan0 的 IP。\n输出：\n\(o2.prefix(300))")
+        }
+    }
+
+    func firstIP(_ s: String) -> String? {
+        guard let r = s.range(of: "inet ") else { return nil }
+        let rest = s[r.upperBound...]
+        return String(rest.prefix(while: { $0 != "/" && !$0.isWhitespace }))
+    }
+
+    @objc func applyAll() {
+        config.mode = modePop.indexOfSelectedItem == 1 ? "wifi" : (modePop.indexOfSelectedItem == 2 ? "usb" : "auto")
+        config.ip = ipField.stringValue.trimmingCharacters(in: .whitespaces)
+        config.autoStart = autoStartBox.state == .on
+        config.save()
+
+        if config.autoStart {
+            installAgent()
+        } else {
+            uninstallAgent()
+        }
+        restartService()
+        refreshStatus()
+        NSSound(named: "Glass")?.play()
+    }
+
+    // MARK: 服务
+
+    func hostScriptPath() -> String {
+        // 优先用 app 内置的一份，保证自包含
+        if let res = Bundle.main.resourcePath {
+            let p = res + "/host/panel_host.py"
+            if FileManager.default.fileExists(atPath: p) { return p }
+        }
+        return NSHomeDirectory() + "/Projects/lx04-desk-panel/host/panel_host.py"
+    }
+
+    func installAgent() {
+        let args: [String] = [pythonPath(), hostScriptPath()] + serviceArgs()
+        let plist: [String: Any] = [
+            "Label": kLabel,
+            "ProgramArguments": args,
+            "WorkingDirectory": (hostScriptPath() as NSString).deletingLastPathComponent,
+            "RunAtLoad": true,
+            "KeepAlive": true,
+            "ThrottleInterval": 5,
+            "StandardOutPath": kLog.path,
+            "StandardErrorPath": kLog.path,
+        ]
+        try? FileManager.default.createDirectory(
+            at: kPlist.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: kLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let d = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+            try? d.write(to: kPlist)
+        }
+    }
+
+    /// 按配置决定给 host 传什么参数
+    func serviceArgs() -> [String] {
+        switch config.mode {
+        case "wifi":
+            return config.ip.isEmpty ? ["--direct"] : ["--direct", config.ip]
+        case "usb":
+            return ["--usb"]
+        default:
+            return []
+        }
+    }
+
+    func uninstallAgent() {
+        _ = run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(kLabel)"])
+        try? FileManager.default.removeItem(at: kPlist)
+    }
+
+    func restartService() {
+        guard config.autoStart else { return }
+        installAgent()
+        _ = run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(kLabel)"])
+        Thread.sleep(forTimeInterval: 1.5)
+        for _ in 0..<3 {
+            let (code, _) = run("/bin/launchctl", ["bootstrap", "gui/\(getuid())", kPlist.path])
+            if code == 0 { break }
+            Thread.sleep(forTimeInterval: 2)
+        }
+    }
+
+    @objc func startService() {
+        config.autoStart = true
+        autoStartBox.state = .on
+        config.save()
+        installAgent()
+        // 停止服务走的是 bootout（把 service 整个卸载了），
+        // 这种情况下 kickstart 无效，必须先 bootstrap 再 kickstart。
+        if !serviceLoaded() {
+            _ = run("/bin/launchctl", ["bootstrap", "gui/\(getuid())", kPlist.path])
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        _ = run("/bin/launchctl", ["kickstart", "-k", "gui/\(getuid())/\(kLabel)"])
+        refreshStatus()
+    }
+
+    @objc func stopService() {
+        _ = run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(kLabel)"])
+        refreshStatus()
+    }
+
+    @objc func openLog() {
+        if !FileManager.default.fileExists(atPath: kLog.path) {
+            FileManager.default.createFile(atPath: kLog.path, contents: nil)
+        }
+        NSWorkspace.shared.open(kLog)
+    }
+
+    // MARK: 状态刷新
+
+    func refreshStatus() {
+        let running = serviceRunning()
+        let loaded = serviceLoaded()
+
+        var parts: [String] = []
+        parts.append(running ? "服务运行中" : (loaded ? "服务已停止" : "未安装服务"))
+
+        let probeIP = config.ip.isEmpty ? cachedDeviceIP() : config.ip
+        if !probeIP.isEmpty {
+            parts.append(portOpen(probeIP, 17890) ? "音箱可达（\(probeIP)）" : "音箱未响应（\(probeIP)）")
+        }
+
+        statusLabel.stringValue = parts.joined(separator: " · ")
+        statusDot.textColor = running ? .systemGreen : .systemGray
+
+        tailLog()
+    }
+
+    func cachedDeviceIP() -> String {
+        let u = URL(fileURLWithPath: NSHomeDirectory() + "/.lx04_device_ip")
+        return ((try? String(contentsOf: u, encoding: .utf8)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func tailLog() {
+        guard let text = try? String(contentsOf: kLog, encoding: .utf8) else { return }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let tail = lines.suffix(12).joined(separator: "\n")
+        if logView.string != tail {
+            logView.string = tail
+            logView.scrollToEndOfDocument(nil)
+        }
+    }
+
+    func alert(_ title: String, _ body: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = body
+        a.addButton(withTitle: "好")
+        a.runModal()
+    }
+}
+
+extension NSBox {
+    static func separator() -> NSBox {
+        let b = NSBox()
+        b.boxType = .separator
+        b.widthAnchor.constraint(equalToConstant: 532).isActive = true
+        return b
+    }
+}
+
+// MARK: - 启动
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

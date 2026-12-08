@@ -78,3 +78,18 @@ jobs:
             ## Mac 端
 
             APK 只是音箱那一半，Mac 侧还要跑 `host/panel_host.py`，用法见 README。
+
+  # Mac 端设置面板（.app + .dmg）。macos runner 自带 swiftc，不需要 Xcode。
+  macapp:
+    needs: publish
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 构建 .app 和 .dmg
+        run: ./scripts/build_macos_app.sh --dmg
+
+      - name: 追加到同一个 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg
