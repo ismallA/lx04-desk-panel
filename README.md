@@ -1,98 +1,172 @@
-# lx04-desk-panel
+# LX04 Desk Panel
 
-把小米小爱触屏音箱 **LX04**（2018 年的 Android 8.1 设备）改造成 Mac 的桌面小面板：
-**当麦克风用、一眼看 DeepSeek 余额和用量、一键启动 Mac 上的应用**。
+[![Release](https://img.shields.io/github/v/release/ismallA/lx04-desk-panel?color=3DDC97)](https://github.com/ismallA/lx04-desk-panel/releases)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Platform](https://img.shields.io/badge/Android-8.1%20%C2%B7%20macOS%2011%2B-lightgrey)]()
 
-> 不是模拟器项目 —— 下面每个功能都在真机上跑通并验证过，包括踩过的那些坑。
+把吃灰的**小米小爱触屏音箱 LX04**（2018 年，Android 8.1）变成 Mac 的桌面副屏：
 
-## 直接下载（不用编译）
+- 🎙 **当麦克风** —— 音箱阵列麦 → Mac 的 BlackHole，Zoom / 飞书 / 腾讯会议直接选它，Siri 也能用
+- 💰 **DeepSeek 余额与用量** —— 余额为主视觉，本月/今日 token 与花费，点开是 30 天柱状图
+- 🚀 **Mac 应用启动器** —— 自动枚举应用（中文名 + 真实图标 + 拼音索引），点一下就在 Mac 上打开
+- ☀ **亮度调节** —— 常驻前台时系统下拉拉不出来，面板内自己解决
+- 🔁 **开机自启 + 前台守护** —— 通电即用，被桌面挤掉会自动回前台
 
-去 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下 `lx04-panel-vX.Y.Z.apk`，
-然后：
+> 不是画饼项目：下面每个功能都在真机上跑通，连踩过的坑一起写进仓库。
+
+![应用网格](docs/images/apps.png)
+
+---
+
+## 三步跑起来
 
 ```bash
-adb install -r lx04-panel-v0.1.0.apk
+# 1) 音箱：装 APK（Release 里下，不用编译）
+adb install -r lx04-panel-v0.1.5.apk
+adb shell appops set com.lx04.panel WRITE_SETTINGS allow   # 亮度需要
+adb shell am start -n com.lx04.panel/.MainActivity          # 先手动跑一次，否则收不到开机广播
+
+# 2) Mac：装设置面板（DMG 拖进「应用程序」即可），或命令行
+./scripts/install_mac.sh
+
+# 3) 音箱上点「推流」，会议软件里把麦克风选成 BlackHole 2ch
+```
+
+详细步骤见下面的「安装」和「Mac 端」两节。
+
+---
+
+## 安装
+
+### 音箱端（APK）
+
+从 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下载 `lx04-panel-vX.Y.Z.apk`：
+
+```bash
+adb install -r lx04-panel-v0.1.5.apk
+adb shell appops set com.lx04.panel WRITE_SETTINGS allow
 adb shell am start -n com.lx04.panel/.MainActivity
 ```
 
-Mac 那一半是 Python，不需要编译，见下面「快速开始」。
+- CI 用**固定密钥**签名，**不同版本可以直接覆盖安装**（不用担心签名冲突）
+- 前提：音箱已刷入支持 root / adb 的固件（在 **SP6 官改** `mi_lx04-userdebug 8.1.0` 上验证）
+- 从源码编译：
 
-> APK 用 CI 生成的 debug 签名，仅供侧载；前提是音箱已刷入支持 root / adb 的固件。
->
-> ⚠️ **每个 release 的签名可能不同**（GitHub runner 每次生成新的 debug keystore），
-> 所以从旧版本升级时如果报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，先 `adb uninstall com.lx04.panel` 再装。
-> 自己本地编译的版本同理。需要「可无缝升级」的正式签名见下方「签名」一节。
+  ```bash
+  export JAVA_HOME=$(brew --prefix openjdk@17)
+  printf 'sdk.dir=%s\n' "$(brew --prefix)/share/android-commandlinetools" > local.properties
+  ./gradlew :app:assembleDebug        # 自带 wrapper，不用预装 gradle
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  ```
+
+### Mac 端（DMG / 脚本二选一）
+
+**A. App（推荐）** —— Release 里下 `LX04Panel-x.y.z.dmg`，拖进「应用程序」打开：
+
+| 界面里能配 | 说明 |
+|---|---|
+| 连接方式 | 自动（优先 WiFi）/ 固定 WiFi IP / 只走 USB；「通过 adb 检测」自动读音箱 IP |
+| DeepSeek 余额 Key | `sk-` 开头的官方 API Key |
+| 用量令牌 | 网页 `userToken`，可选，用于查用量 |
+| 开机自启动 | 勾上即注册 launchd 服务，登录就跑、崩了自动拉起 |
+| 服务状态 / 日志 | 底部实时显示「服务运行中 · 音箱可达」和最近日志 |
+
+点红叉只是收进菜单栏（右上角 **◧**），要退出走菜单里的「退出 LX04 Panel」。
+
+> App 是 ad-hoc 签名、未公证。首次打开被拦时：右键 → 打开，或
+> `xattr -dr com.apple.quarantine "/Applications/LX04 Panel.app"`
+
+自己构建：`./scripts/build_macos_app.sh --dmg` → `dist/LX04Panel-x.y.z.dmg`
+
+**B. 命令行** —— 效果等价，把 host 注册成 LaunchAgent：
+
+```bash
+./scripts/install_mac.sh                     # 自动探测音箱
+./scripts/install_mac.sh --ip 192.168.8.56   # 路由器做了静态租约时固定 IP
+./scripts/install_mac.sh --uninstall         # 卸载
+```
+
+| 项 | 值 |
+|---|---|
+| plist | `~/Library/LaunchAgents/com.ismall.lx04-host.plist` |
+| 日志 | `~/Library/Logs/lx04-host.log` |
+| 立即重启 | `launchctl kickstart -k gui/$(id -u)/com.ismall.lx04-host` |
+
+### 前置条件
+
+**音箱**：LX04 + 支持 root/adb 的固件；能传数据的 Micro USB 线（有些线只能充电）；**必须接原装 12V 电源适配器**（原因见 FAQ）。动手前先全盘备份：[docs/FLASH-BACKUP.md](docs/FLASH-BACKUP.md)。
+
+**Mac**：macOS 11+；`brew install android-platform-tools`；`brew install --cask blackhole-2ch`；`python3 -m pip install --user sounddevice`（**不需要 numpy**）。
+
+---
 
 ## 功能
 
 | 功能 | 说明 |
 |---|---|
-| **DeepSeek 余额 + 用量** | 余额走官方 API；用量走控制台内部接口（本月/今日、总 token 与有效 token），点「图表」看 30 天柱状图 |
-| **Mac 应用启动器** | 自动枚举 Mac 应用（含系统应用，中文名 + 真实图标），点一下 `open -a`；右侧拼音首字母索引快速定位 |
-| **麦克风推流** | 音箱麦克风 → Mac 的 BlackHole，Zoom / 腾讯会议可直接选它 |
-| **开机自启 + 前台守护** | 更多桌面先起、面板 6 秒后接管；被桌面挤掉会自动回前台 |
+| **DeepSeek 余额** | 官方 `/user/balance` 接口，面板显示可用金额与是否可用 |
+| **DeepSeek 用量** | 控制台内部接口：本月 / 今日 token 与花费、有效 token，点「图表」看 30 天柱状图 |
+| **应用启动器** | 枚举 `/Applications`、`/System/Applications` 等，中文名 + 真实图标 + 拼音首字母索引 |
+| **麦克风推流** | 48k 立体声采集 → Mac 端滤波 + AGC → BlackHole 2ch |
+| **亮度调节** | 顶部 ☀ 打开面板，滑条直接改设备背光，可「跟随系统」，设置持久化 |
+| **开机自启 + 守护** | `LOCKED_BOOT_COMPLETED` + `AlarmManager` 延迟拉起；`PanelService` 独立进程守前台 |
+| **传输自适应** | WiFi 直连优先，失败退回 USB adb 转发；恢复后自动升回无线 |
 
-![应用网格](docs/images/apps.png)
-
-> 截图里只有应用网格：余额/用量页含真实金额，公开仓库不放。
+---
 
 ## 架构
 
 ```
-┌──────────────────────────┐        USB (adb forward / reverse)        ┌──────────────────────────┐
-│  LX04 (Android 8.1, root)│                                           │  Mac                     │
-│                          │  17890  PCM 48k 立体声 s16le  ──────────► │  host/panel_host.py      │
-│  ┌────────────────────┐  │                                           │   ├─ mic_dsp.py 滤波+AGC  │
-│  │ 额度（余额/用量/图表）│  │  17891  JSON 行协议          ◄──────────► │   ├─ audio_out → BlackHole│
-│  │ 启动（网格+索引+图标）│  │              apps / quota / launch        │   ├─ apps.py    枚举应用  │
-│  └────────────────────┘  │                                           │   ├─ quota.py   余额      │
-│                          │  17892  应用图标 PNG（HTTP，按需） ◄────── │   ├─ ds_usage.py 用量     │
-│  PanelService(:guard)    │                                           │   └─ icons.py   图标服务  │
-└──────────────────────────┘                                           └──────────────────────────┘
+┌───────────────────────────┐                                    ┌────────────────────────────┐
+│ LX04 (Android 8.1, root)  │   17891  控制通道 JSON 行协议       │ Mac                        │
+│                           │ ◄────────────────────────────────► │  host/panel_host.py        │
+│  额度页 / 启动页 / 图表页  │   17890  音频裸流 48k stereo s16le  │   ├─ mic_dsp.py  滤波+AGC  │
+│  PanelService (:guard)    │ ─────────────────────────────────► │   ├─ audio_out → BlackHole │
+│                           │   17892  图标 PNG（HTTP 按需）      │   ├─ apps.py     枚举应用  │
+│                           │ ◄───────────────────────────────── │   ├─ quota.py    余额      │
+└───────────────────────────┘                                    │   ├─ ds_usage.py 用量      │
+         ▲                                                       │   └─ icons.py    图标服务  │
+         └──── USB（adb forward/reverse）或 WiFi（局域网 TCP）────┘
 ```
 
-## 前置条件
+音箱端是 **ServerSocket**（因为 `adb forward` 只能 Mac 主动连），Mac 端主动连它。
 
-**音箱**
+---
 
-- 小米 LX04 触屏音箱，刷入支持 root / adb 的固件（本项目在 **SP6 官改** `mi_lx04-userdebug 8.1.0` 上验证）
-- 能传数据的 Micro USB 线（有些线只能充电）
-- **动手前必须先全盘备份**，流程见 [docs/FLASH-BACKUP.md](docs/FLASH-BACKUP.md)
-
-**Mac**
-
-- macOS 13+，`brew install android-platform-tools`
-- 虚拟声卡：`brew install --cask blackhole-2ch`
-- Python 依赖：`python3 -m pip install --user sounddevice`（**不需要 numpy**）
-
-## 快速开始
+## 传输方式：USB / WiFi 自动切换
 
 ```bash
-git clone https://github.com/ismallA/lx04-desk-panel.git
-cd lx04-desk-panel
-
-# 1. 编译并安装 App
-export JAVA_HOME=$(brew --prefix openjdk@17)
-printf 'sdk.dir=%s\n' "$(brew --prefix)/share/android-commandlinetools" > local.properties
-./gradlew :app:assembleDebug      # 自带 wrapper，不需要预装 gradle
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.lx04.panel/.MainActivity   # 先手动跑一次，否则收不到开机广播
-
-# 2. 起 Mac 端
-python3 host/panel_host.py
+python3 host/panel_host.py                          # 默认：先试 WiFi，不通自动退回 USB
+python3 host/panel_host.py --usb                    # 强制 USB + adb 转发
+python3 host/panel_host.py --direct 192.168.8.56    # 强制 WiFi
 ```
 
-音箱上：
+- **WiFi 直连**：设备本来就监听所有网卡，Mac 直接连局域网 IP 即可，App 端零改动。实测 48k 立体声 **171 KB/s**（理论上限 192）
+- **自动降级**：连不上（或连续失败 5 次）就退回 adb 转发；USB 模式下每 60 秒试一次 WiFi，通了自动升回
+- **探活**：控制通道 15 秒无数据就发 ping —— WiFi 断了 TCP 不会自己报错，只能一直卡在 `recv` 里
+- 设备 IP 会变，建议路由器做**静态租约**；最近成功的 IP 缓存在 `~/.lx04_device_ip`
 
-1. 点「推流」把麦克风送到 Mac（或勾「开机自启」让它自己开）
-2. Zoom / 会议软件里把麦克风选成 **BlackHole 2ch**
+---
 
-## 亮度调节
+## 配置（都可选）
 
-常驻前台时系统状态栏下拉拉不出来，所以面板右上角有 **☀**：点开是亮度面板，
-滑条直接改设备背光，另有「跟随系统」。设置存在 `panel_brightness`，重启后沿用。
+| 项 | 作用 | 不配会怎样 |
+|---|---|---|
+| `~/.lx04_deepseek_key` | 余额查询用的 `sk-` Key | 回退读 `~/.hermes/.env`；都没有则灰字「Mac 端未配置 API Key」 |
+| `~/.lx04_ds_user_token` | 用量查询用的网页令牌 | 灰字「用量：未配置网页令牌（可选）」，余额不受影响 |
 
-用的是 `Settings.System.SCREEN_BRIGHTNESS`，需要 `WRITE_SETTINGS`。安装后授权一次：
+```bash
+bash scripts/set_key.sh        # 交互式写 Key（不回显，写完自动验证）
+bash scripts/ds_token.sh       # 从已登录的 Chrome 自动读网页令牌
+```
+
+> 网页令牌会过期（几十天），过期后重跑 `ds_token.sh`。用量接口是平台内部接口，改版会让用量变成灰字，不影响余额。
+
+## 亮度
+
+顶部 ☀ → 滑条调系统背光（`Settings.System.SCREEN_BRIGHTNESS`）+「跟随系统」，值存在 `panel_brightness`，重启沿用。
+
+需要 `WRITE_SETTINGS`，安装后授权一次：
 
 ```bash
 adb shell appops set com.lx04.panel WRITE_SETTINGS allow
@@ -100,122 +174,97 @@ adb shell appops set com.lx04.panel WRITE_SETTINGS allow
 
 没授权时会退回窗口亮度（只影响本应用，效果不明显）。
 
-## Mac 端：装 App（推荐）
+---
 
-去 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下 `LX04Panel-x.y.z.dmg`，
-拖进「应用程序」，打开即可。界面里能配置：
+## 常见问题
 
-- **连接方式**：自动（优先 WiFi）/ 固定 WiFi IP / USB adb；「通过 adb 检测」会自动读音箱 IP
-- **DeepSeek 余额 Key**（`sk-` 开头）和 **用量令牌**（网页 userToken，可选）
-- **开机自启动**：勾上就注册成 launchd 服务，登录后自动跑、崩了自动拉起
-- 底部实时显示服务状态、音箱是否可达，以及最近日志
+**Siri / 会议软件听不到声音，但面板显示「推流中」**
 
-> App 是 ad-hoc 签名、未做公证。首次打开如果被拦，右键 → 打开，或
-> `xattr -dr com.apple.quarantine "/Applications/LX04 Panel.app"`。
-
-自己从源码构建：
+按顺序查三件事：
 
 ```bash
-./scripts/build_macos_app.sh --dmg     # → dist/LX04Panel-x.y.z.dmg
+# ① 有没有别的进程抢麦（小爱语音引擎 MiVpmService 会常驻占 16kHz 采集）
+adb shell "dumpsys media.audio_flinger | grep -A6 'Input thread' | grep -E 'Sample rate|Audio source'"
+#   正常：48000 Hz + source 1 (mic)
+#   被抢：16000 Hz + source 6 (voice recognition)
+
+# ② 系统默认输入是不是 BlackHole
+system_profiler SPAudioDataType | grep -A2 "Default Input"
+
+# ③ 数据到底有没有进 BlackHole（峰值应远大于 0）
+python3 scripts/bh_test.py
 ```
 
-## Mac 端：脚本安装（命令行）
+Mac mini 没有内置麦克风，系统里唯一的输入设备就是 BlackHole —— 不推流时 Siri 报「未连接麦克风」是正常现象。
 
-不想装 App 的话，脚本方式等价：
+**音箱无限重启（20~30 秒一次）**
 
-
-音箱那一半是 APK，Mac 这一半是个 Python 进程。装成系统服务，**开机自动起、崩了自动拉起**：
+先看供电，不要先怀疑代码：
 
 ```bash
-./scripts/install_mac.sh              # 自动探测音箱 IP（先不加 --ip）
-./scripts/install_mac.sh --ip 192.168.8.56   # 路由器已做静态租约时固定 IP
-./scripts/install_mac.sh --uninstall  # 卸载
+adb shell dumpsys battery | grep -E "AC powered|USB powered"
 ```
 
-安装脚本会检查 python3 / sounddevice / BlackHole / 密钥文件，然后把
-`host/panel_host.py` 注册成 LaunchAgent（`com.ismall.lx04-host`）：
+`AC powered: false` 说明**没接原装 12V 适配器**，只靠 Mac 的 USB 口 500mA 供电。LX04 跑 WiFi + 屏幕 + 音频时电流不够，电压塌陷会让 SoC 直接复位（MTK 记录 `Last boot reason: usb`，内核日志里没有任何 panic）。插上电源适配器即可。
 
-| 项 | 值 |
-|---|---|
-| plist | `~/Library/LaunchAgents/com.ismall.lx04-host.plist` |
-| 日志 | `~/Library/Logs/lx04-host.log` |
-| 立即重启 | `launchctl kickstart -k gui/$(id -u)/com.ismall.lx04-host` |
-| 停止 | `./scripts/install_mac.sh --uninstall` |
+**装新版本报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`**
 
-装好以后不用再管：Mac 登录就跑，音箱重启也会自动重连（控制通道每 2 秒重试，
-连续失败会自动重新选 USB / WiFi）。
+正常情况不会 —— CI 用固定密钥签名。只有你自己本地编译过（用另一把 debug key）才会冲突，`adb uninstall com.lx04.panel` 后重装。
 
-## 传输方式（USB / WiFi 自动切换）
+**应用图标不更新 / 新装的 App 不出现**
 
-```bash
-python3 host/panel_host.py           # 默认：先试 WiFi，不通自动退回 USB
-python3 host/panel_host.py --usb     # 强制 USB + adb 转发
-python3 host/panel_host.py --direct 192.168.8.56   # 强制 WiFi
-```
+- 新装/卸载：host 每 8 秒轮询目录，自动重推
+- 应用升级换了图标：host 用 `.app` 的 mtime 当版本号，自动失效重下（≤8 秒）
+- 想立刻刷新：重启 host，或 `touch -m /Applications/X.app` 只刷一个
+- 图标只在「启动」页加载，停在额度页不会去取
 
-- **WiFi 直连**：设备是 ServerSocket，本来就监听所有网卡，Mac 直接连它局域网 IP 即可，
-  App 端零改动。实测 48k 立体声 171 KB/s（理论 192）。
-- **自动降级**：探测不到 WiFi（或连了 5 次失败）就退回 adb 转发；USB 模式下每 60 秒
-  试一次 WiFi，通了自动升回无线。控制通道带 ping 探活，否则 WiFi 断了 socket 会一直卡在 `recv` 里。
-- 设备 IP 会变，建议在路由器给它做静态租约；最近一次成功连上的 IP 缓存在
-  `~/.lx04_device_ip`，纯无线启动时先用它。
-
-## 配置（都可选）
-
-| 项 | 作用 | 不配会怎样 |
-|---|---|---|
-| `~/.lx04_deepseek_key` | 余额查询用的 API Key（`sk-…`） | 自动回退去读 `~/.hermes/.env`；都没有则显示「Mac 端未配置 API Key」 |
-| `~/.lx04_ds_user_token` | 用量查询用的网页令牌 | 显示「用量：未配置网页令牌（可选）」，余额不受影响 |
-
-```bash
-bash scripts/set_key.sh        # 交互式写入 API Key（不回显，写完自动验证）
-bash scripts/set_key.sh --check
-bash scripts/ds_token.sh       # 从已登录的 Chrome 里自动取网页令牌
-```
-
-> 网页令牌会过期（几十天），过期后重跑 `ds_token.sh` 即可。
+---
 
 ## 真机上的硬骨头（详见 [AGENTS.md](AGENTS.md)）
 
 这台 2018 年的设备有几个反直觉的坑，不写出来会浪费别人几天：
 
-1. **麦克风必须用立体声采集**：设备是 3 通道 AEC 布局（2 麦 + 1 参考），单声道下混会把语音**抵消成静音**，看起来像"麦克风坏了"。
-2. **采到的声音必须滤波**：原始信号里 62/70Hz 轰鸣比语音高约 5 个数量级，不滤掉听感"又慢又低"。当前链路：左右平均 → 300Hz 四阶高通 → 4kHz 四阶低通 → AGC。
-3. **要抢 `LOCKED_BOOT_COMPLETED`**：`BOOT_COMPLETED` 比 HOME 晚十几秒，用它界面会晚 24 秒才出来；另外 `onReceive` 里不能 `sleep`（进程会被当空进程回收），必须用 `AlarmManager`。
-4. **系统应用的中文名只能靠 `mdls`**：macOS 13+ 的 `zh_CN.lproj` 常常是空目录。
-5. **`adb forward` 会在设备重启后失效**：规则挂在 adbd 上，host 必须常驻看护、每 5 秒自检重建。
+1. **麦克风必须立体声采集**：设备是 3 通道 AEC 布局（2 麦 + 1 参考），单声道下混会把语音**抵消成静音**，看起来像"麦克风坏了"
+2. **采到的声音必须滤波**：原始信号里 62/70Hz 轰鸣比语音高约 5 个数量级，不滤掉听感"又慢又低"。链路：左右平均 → 300Hz 四阶高通 → 4kHz 四阶低通 → AGC
+3. **要抢 `LOCKED_BOOT_COMPLETED`**：`BOOT_COMPLETED` 比 HOME 晚十几秒；`onReceive` 里不能 `sleep`（进程会被当空进程回收），必须用 `AlarmManager`
+4. **小爱的语音引擎会常驻抢麦**：`/system/bin/MiVpmService` 一直占着 16kHz 采集，必须停用（见 AGENTS.md 的回滚命令）
+5. **系统应用的中文名只能靠 `mdls`**：macOS 13+ 的 `zh_CN.lproj` 常常是空目录
+6. **`adb forward` 设备重启就失效**：规则挂在 adbd 上，host 必须常驻看护、每 5 秒自检重建
+
+---
 
 ## 目录结构
 
 ```
 app/                     Android 端（零依赖，无 AndroidX，targetSdk 28）
-  MainActivity.java      两个 tab、singleTask、开机撤闹钟
+  MainActivity.java      两个 tab、singleTask、亮度面板、开机撤闹钟
   QuotaPage.java         主页：余额 + 用量 + 麦克风行
   UsageChartPage.java    Canvas 自绘的用量柱状图
   LaunchPage.java        应用网格 + 拼音索引条
-  IconLoader.java        图标下载与缓存
+  IconLoader.java        图标下载与版本化缓存
   PanelService.java      独立进程的前台守护
   MicStreamer.java       48k 立体声采集 + 实时节流
 
 host/                    Mac 端（纯标准库）
-  panel_host.py          主控：转发看护、控制通道、额度轮询、音频链路
-  mic_dsp.py             高通/低通/AGC
+  panel_host.py          主控：传输选择、控制通道、额度轮询、音频链路
+  mic_dsp.py             高通 / 低通 / AGC
   apps.py                应用枚举 + 中文名 + 厂商前缀合并 + 拼音首字母
   quota.py               余额（三级凭据回退）
   ds_usage.py            用量（控制台内部接口）
   icons.py               图标抽取（sips）+ 本地 HTTP 服务
 
-scripts/                 运维小工具（取令牌、配 key、自检、刷机辅助）
-docs/                    协议、刷机备份、配置总览、路线图
+macapp/                  Mac 设置面板（Swift + AppKit，swiftc 直接编译）
+scripts/                 运维小工具（取令牌、配 key、自检、打包 DMG）
+docs/                    协议、刷机备份、配置总览
 ```
 
 ## 技术约束（为什么这么写）
 
-- **零依赖、无 AndroidX**：LX04 只有 1GB RAM / 4GB eMMC，APK 51KB
+- **零依赖、无 AndroidX**：LX04 只有 1GB RAM / 4GB eMMC，APK 约 39KB
 - **`targetSdk = 28`**：刻意压低，避开新版权限模型
-- **音箱端当 ServerSocket**：`adb forward` 是 Mac → 音箱方向，只能 Mac 主动连
 - **音频裸 PCM 无帧头**：单向点对点，排错时可以直接 `nc` / `ffplay`
-- **图标走 HTTP 按需拉**：98 个图标塞进控制通道会让弱设备解析卡顿
+- **图标走 HTTP 按需拉**：近百个图标塞进控制通道会让弱设备解析卡顿
+- **DSP 放 Mac 端**：Android 只负责采集，滤波和 AGC 在 Mac 上迭代更快
 
 ## 协议
 
@@ -223,25 +272,24 @@ docs/                    协议、刷机备份、配置总览、路线图
 
 ## 签名
 
-CI 用固定密钥签名，**不同版本可以直接覆盖安装**。
+CI 用固定密钥签名，不同版本可直接覆盖安装。
 
 - 密钥库在仓库外的 `~/.lx04-signing/lx04.jks`，base64 存进仓库 Secret `SIGNING_KEY`
 - 证书指纹（SHA-256）：`AE:4E:A5:C1:FA:96:A1:A0:BB:72:DE:8C:02:B1:D2:8D:D1:3C:86:01:F5:75:07:B9:12:40:4A:29:AE:BE:82:87`
-- 没有配 Secret 时自动回退到普通 debug 签名，不影响本地编译
+- 没配 Secret 时自动回退普通 debug 签名，不影响本地编译
 
 ```bash
-# 想自己重新签名的话
 keytool -genkey -v -keystore lx04.jks -alias lx04 -keyalg RSA -validity 10000
 base64 -i lx04.jks | pbcopy     # → Settings → Secrets → SIGNING_KEY
 ```
 
-> 密钥库丢了就再也无法覆盖升级（用户只能卸载重装），务必单独备份。
+> 密钥库丢了就再也无法覆盖升级，务必单独备份。
 
 ## 已知限制
 
-- 小爱桌面 / 语音包在本项目里被改名停用（`.apk.disabled`）—— 麦克风同一时刻只能被一个客户端占用；想恢复小爱，把文件名改回去重启即可（见 `docs/CONFIG-MAP.md`）
-- Mac mini 没有内置麦克风，系统里唯一的输入设备就是 BlackHole，所以「不推流时 Siri 听不到声音」属正常
-- 用量接口是平台内部接口，随时可能改版；失败时面板只降级成灰字，不影响余额
+- 小爱桌面 / 语音包被改名停用（`.apk.disabled`）—— 麦克风同一时刻只能一个客户端占用；想恢复小爱，改回文件名重启即可（见 `docs/CONFIG-MAP.md`）
+- 用量接口是平台内部接口，随时可能改版；失败时面板只降级成灰字
+- WiFi 模式下设备 IP 靠 DHCP，建议在路由器做静态租约
 
 ## 相关项目
 
