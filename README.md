@@ -87,6 +87,29 @@ python3 host/panel_host.py
 1. 点「推流」把麦克风送到 Mac（或勾「开机自启」让它自己开）
 2. Zoom / 会议软件里把麦克风选成 **BlackHole 2ch**
 
+## Mac 端安装（开机自启）
+
+音箱那一半是 APK，Mac 这一半是个 Python 进程。装成系统服务，**开机自动起、崩了自动拉起**：
+
+```bash
+./scripts/install_mac.sh              # 自动探测音箱 IP（先不加 --ip）
+./scripts/install_mac.sh --ip 192.168.8.56   # 路由器已做静态租约时固定 IP
+./scripts/install_mac.sh --uninstall  # 卸载
+```
+
+安装脚本会检查 python3 / sounddevice / BlackHole / 密钥文件，然后把
+`host/panel_host.py` 注册成 LaunchAgent（`com.ismall.lx04-host`）：
+
+| 项 | 值 |
+|---|---|
+| plist | `~/Library/LaunchAgents/com.ismall.lx04-host.plist` |
+| 日志 | `~/Library/Logs/lx04-host.log` |
+| 立即重启 | `launchctl kickstart -k gui/$(id -u)/com.ismall.lx04-host` |
+| 停止 | `./scripts/install_mac.sh --uninstall` |
+
+装好以后不用再管：Mac 登录就跑，音箱重启也会自动重连（控制通道每 2 秒重试，
+连续失败会自动重新选 USB / WiFi）。
+
 ## 传输方式（USB / WiFi 自动切换）
 
 ```bash

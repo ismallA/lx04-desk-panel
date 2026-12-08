@@ -500,7 +500,13 @@ class Host:
             log("警告：adb 未检测到设备。确认已开 USB 调试并授权。")
             log("仍会继续尝试（可能设备稍后接入）。转发看护每 5 秒会自动补 adb forward。")
 
-        self.resolve_transport()
+        try:
+            self.resolve_transport()
+        except Exception as e:
+            # 开机自启时设备/网线可能都还没就绪，探测失败不能让进程直接退出
+            log("首次选择传输方式失败（稍后自动重试）: %s" % e)
+            self.mode = "usb"
+            self.connect_host = "127.0.0.1"
         # WiFi 模式下设备要能反过来取图标，服务监听所有网卡
         # 永远绑 0.0.0.0：USB 模式设备走 adb reverse 访问 127.0.0.1，
         # WiFi 模式走局域网 IP。绑死一边的话，传输方式中途切换就会全部拿不到图标。
