@@ -222,3 +222,18 @@ LX04 的麦克风同一时刻只服务一路采集，而真正持麦的不是小
 - 不要伪造额度数据（拿不到就显示「查询失败」，不要显示 0.00）
 - 不要把 `targetSdk` 提到 29+
 - 不要在没备份的情况下建议用户刷机（见 `docs/FLASH-BACKUP.md`）
+## 手动写 SharedPreferences 的坑（2026-12-08）
+
+用 root 直接 `echo > /data/data/<pkg>/shared_prefs/x.xml` 恢复配置时，
+文件会带 root 的 SELinux 标签，**App 自己读不到**（`run-as` 也会 Permission denied），
+表现为：开关显示未勾选、开机自启不生效，但文件内容看着是对的。
+
+写完必须补两步：
+
+```bash
+adb shell "chown <uid>:<uid> /data/data/<pkg>/shared_prefs/x.xml"
+adb shell "restorecon -v /data/data/<pkg>/shared_prefs/x.xml"
+adb shell "ls -Z /data/data/<pkg>/shared_prefs/x.xml"   # 应带 :cNNN,cNNN 分类
+```
+
+判断标准：`adb shell run-as <pkg> cat shared_prefs/x.xml` 能读出来才算对。

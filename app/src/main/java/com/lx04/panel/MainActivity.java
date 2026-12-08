@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -43,9 +44,23 @@ public class MainActivity extends Activity {
     private int currentTab = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /** 用户手动按过"停止"就不自动续流；按"推流"后恢复。 */
+    private boolean userStopped = false;
+    private long lastAutoStartAt = 0;
+
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
+            // 自动续流：开机时守护服务可能把 Activity 重启一次，
+            // onCreate 里那个 postDelayed 会跟着旧进程一起消失，
+            // 所以这里每秒补一次（用户手动按停止后不再自动开）。
+            if (!userStopped
+                    && QuotaPage.prefs(MainActivity.this).getBoolean(QuotaPage.KEY_AUTO_STREAM, false)
+                    && mic != null && !mic.isActive()
+                    && SystemClock.elapsedRealtime() - lastAutoStartAt > 5000) {
+                lastAutoStartAt = SystemClock.elapsedRealtime();
+                mic.start();
+            }
             if (quotaPage != null) {
                 quotaPage.renderMic(mic != null && mic.isActive(),
                         audio != null && audio.isConnected());
@@ -88,6 +103,12 @@ public class MainActivity extends Activity {
 
         setContentView(buildUi());
         quotaPage.setMic(mic);
+        quotaPage.micListener = new QuotaPage.MicListener() {
+            @Override
+            public void onMicToggled(boolean active) {
+                userStopped = !active;
+            }
+        };
 
         audio.start();
         ctrl.start();

@@ -10,8 +10,8 @@ android {
         applicationId = "com.lx04.panel"
         minSdk = 26          // Android 8.1，LX04 的底线
         targetSdk = 28       // 刻意压低，避开新版权限模型
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
     }
 
     /**

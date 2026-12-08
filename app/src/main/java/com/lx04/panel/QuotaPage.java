@@ -177,9 +177,11 @@ public class QuotaPage extends LinearLayout {
                 if (mic.isActive()) {
                     mic.stop();
                     renderMic(false, false);
+                    if (micListener != null) micListener.onMicToggled(false);
                 } else {
                     boolean ok = mic.start();
                     renderMic(ok, false);
+                    if (ok && micListener != null) micListener.onMicToggled(true);
                 }
             }
         });
@@ -188,6 +190,13 @@ public class QuotaPage extends LinearLayout {
     public static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
+
+    /** 用户手动开/关推流时回调，给 MainActivity 用来区分"自动续流"和"用户主动关"。 */
+    public interface MicListener {
+        void onMicToggled(boolean active);
+    }
+
+    public MicListener micListener;
 
     public void setMic(MicStreamer m) {
         this.mic = m;
