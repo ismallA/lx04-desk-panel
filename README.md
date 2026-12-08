@@ -100,6 +100,70 @@ adb shell am start -n com.lx04.panel/.MainActivity
 
 ---
 
+## 音箱端系统改动（必做）
+
+面板想在 LX04 上正常工作，有四处系统改动。**全部可逆**，但刷机 / 恢复出厂会还原。
+
+先挂成可写：
+
+```bash
+adb shell "mount -o rw,remount /"
+adb shell "mount -o rw,remount /vendor"
+```
+
+| 目标 | 命令 | 为什么要动它 |
+|---|---|---|
+| 小爱桌面 | `mv /system/app/MicoLauncher/MicoLauncher.apk{,.disabled}` | 会和面板抢 HOME，开机时来回顶 |
+| 小爱语音 | `mv /system/app/MicoVoip/MicoVoip.apk{,.disabled}` | 语音/通话链路会抢麦克风 |
+| 米家 | `mv /system/app/MiSmartHome/MiSmartHome.apk{,.disabled}` | 开机自启一堆后台服务，1GB RAM 的设备扛不住 |
+| **唤醒引擎** | `mv /system/bin/MiVpmService{,.disabled}`，并在 `/vendor/etc/init/hw/init.project.rc` 的 `service mivpm` 下面加一行 `    disabled` | **最关键**：它常驻占着 16 kHz 采集，别处申请 48 kHz 拿到的全是静音 |
+
+改完重启生效：
+
+```bash
+adb reboot
+```
+
+> **为什么改名而不是 `pm disable`**：官改 ROM 会在开机时把被禁用的系统应用恢复回来（`pm disable`、`pm disable-user`、`pm uninstall --user 0` 实测都会被还原），只有改文件名是彻底的。
+
+**验证是否生效**：
+
+```bash
+# 四处改动都在
+adb shell "ls /system/app/*/*.apk.disabled /system/bin/*.disabled"
+
+# 唤醒引擎没在跑（应该没有输出）
+adb shell "ps -A | grep MiVpm"
+
+# 麦克风路由正确：期望 48000 Hz + source 1 (mic)
+adb shell "dumpsys media.audio_flinger | grep -A4 'Input thread' | grep -E 'Sample rate|Audio source'"
+```
+
+### 回滚
+
+```bash
+adb shell "mount -o rw,remount /"; adb shell "mount -o rw,remount /vendor"
+adb shell "mv /system/app/MicoLauncher/MicoLauncher.apk.disabled /system/app/MicoLauncher/MicoLauncher.apk"
+adb shell "mv /system/app/MicoVoip/MicoVoip.apk.disabled /system/app/MicoVoip/MicoVoip.apk"
+adb shell "mv /system/app/MiSmartHome/MiSmartHome.apk.disabled /system/app/MiSmartHome/MiSmartHome.apk"
+adb shell "mv /system/bin/MiVpmService.disabled /system/bin/MiVpmService"
+# rc 文件去掉那行 disabled（或恢复备份 /vendor/etc/init/hw/init.project.rc.bak-vpm）
+adb reboot
+```
+
+> 顺带说明：开机后 HOME 仍是系统自带的 **更多桌面**（`com.gkid.gkidshow/l.l`），
+> 面板在它起来之后再抢前台 —— 这个不需要改，是靠 `LOCKED_BOOT_COMPLETED` + `AlarmManager` 实现的。
+
+### 调试用：音源覆盖
+
+如果排查音频问题时在 `/data/local/tmp/lx04.src` 里写过音源编号，**记得删掉**，
+否则面板会一直用那个音源（写 `6` = VOICE_RECOGNITION 会得到全零）：
+
+```bash
+adb shell "cat /data/local/tmp/lx04.src"     # 有内容就删
+adb shell "rm -f /data/local/tmp/lx04.src"
+```
+
 ## 功能
 
 | 功能 | 说明 |
