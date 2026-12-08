@@ -96,6 +96,12 @@ cat > "$PLIST" <<PLIST_EOF
     <key>ThrottleInterval</key>
     <integer>5</integer>
 
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+
     <key>StandardOutPath</key>
     <string>${LOG}</string>
     <key>StandardErrorPath</key>

@@ -511,6 +511,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "ThrottleInterval": 5,
             "StandardOutPath": kLog.path,
             "StandardErrorPath": kLog.path,
+            // launchd 的环境变量很干净，没有 PATH 就找不到 adb（USB 回退会失败）
+            "EnvironmentVariables": ["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"],
         ]
         try? FileManager.default.createDirectory(
             at: kPlist.deletingLastPathComponent(), withIntermediateDirectories: true)

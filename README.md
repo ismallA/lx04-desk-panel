@@ -87,6 +87,19 @@ python3 host/panel_host.py
 1. 点「推流」把麦克风送到 Mac（或勾「开机自启」让它自己开）
 2. Zoom / 会议软件里把麦克风选成 **BlackHole 2ch**
 
+## 亮度调节
+
+常驻前台时系统状态栏下拉拉不出来，所以面板右上角有 **☀**：点开是亮度面板，
+滑条直接改设备背光，另有「跟随系统」。设置存在 `panel_brightness`，重启后沿用。
+
+用的是 `Settings.System.SCREEN_BRIGHTNESS`，需要 `WRITE_SETTINGS`。安装后授权一次：
+
+```bash
+adb shell appops set com.lx04.panel WRITE_SETTINGS allow
+```
+
+没授权时会退回窗口亮度（只影响本应用，效果不明显）。
+
 ## Mac 端：装 App（推荐）
 
 去 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下 `LX04Panel-x.y.z.dmg`，
