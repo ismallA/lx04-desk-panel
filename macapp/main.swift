@@ -64,23 +64,37 @@ func serviceLoaded() -> Bool {
 }
 
 /// 端口能不能连上（判断音箱是否可达）
-func portOpen(_ host: String, _ port: UInt16, timeout: Double = 1.5) -> Bool {
+func portOpen(_ host: String, _ port: UInt16, timeout: Double = 1.2) -> Bool {
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     if fd < 0 { return false }
     defer { close(fd) }
-    var tv = timeval(tv_sec: Int(timeout), tv_usec: 0)
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+    // macOS 的 connect() 不认 SO_SNDTIMEO，阻塞模式下不可达会卡 ~75 秒。
+    // 必须用非阻塞 connect + poll 自己控制超时。
+    let flags = fcntl(fd, F_GETFL, 0)
+    _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
 
     var addr = sockaddr_in()
     addr.sin_family = sa_family_t(AF_INET)
     addr.sin_port = port.bigEndian
     addr.sin_addr.s_addr = inet_addr(host)
+
     let r = withUnsafePointer(to: &addr) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
         }
     }
-    return r == 0
+    if r == 0 { return true }
+    if errno != EINPROGRESS { return false }
+
+    var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+    let ready = poll(&pfd, 1, Int32(timeout * 1000))
+    if ready <= 0 { return false }
+
+    var err: Int32 = 0
+    var len = socklen_t(MemoryLayout<Int32>.size)
+    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
+    return err == 0
 }
 
 func setSecret(_ url: URL, _ value: String) throws {
@@ -156,6 +170,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusDot: NSTextField!
     var logView: NSTextView!
     var timer: Timer?
+    /// 所有 launchctl / socket / 文件 IO 都放这里，主线程只负责画界面
+    let workQueue = DispatchQueue(label: "com.ismall.lx04panel.work", qos: .userInitiated)
+    var refreshing = false
 
     var statusItem: NSStatusItem!
 
@@ -479,14 +496,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         config.autoStart = autoStartBox.state == .on
         config.save()
 
-        if config.autoStart {
-            installAgent()
-        } else {
-            uninstallAgent()
+        let auto = config.autoStart
+        workQueue.async {
+            if auto {
+                self.installAgent()
+            } else {
+                self.uninstallAgent()
+            }
+            if auto { self.doRestartService() }
+            DispatchQueue.main.async {
+                self.refreshStatus()
+                NSSound(named: "Glass")?.play()
+            }
         }
-        restartService()
-        refreshStatus()
-        NSSound(named: "Glass")?.play()
     }
 
     // MARK: 服务
@@ -541,6 +563,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func restartService() {
+        workQueue.async { self.doRestartService() }
+    }
+
+    func doRestartService() {
         guard config.autoStart else { return }
         installAgent()
         _ = run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(kLabel)"])
@@ -556,6 +582,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         config.autoStart = true
         autoStartBox.state = .on
         config.save()
+        workQueue.async { self.doStartService() }
+    }
+
+    func doStartService() {
         installAgent()
         // 停止服务走的是 bootout（把 service 整个卸载了），
         // 这种情况下 kickstart 无效，必须先 bootstrap 再 kickstart。
@@ -564,12 +594,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Thread.sleep(forTimeInterval: 1.5)
         }
         _ = run("/bin/launchctl", ["kickstart", "-k", "gui/\(getuid())/\(kLabel)"])
-        refreshStatus()
+        DispatchQueue.main.async { self.refreshStatus() }
     }
 
     @objc func stopService() {
-        _ = run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(kLabel)"])
-        refreshStatus()
+        workQueue.async {
+            _ = run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(kLabel)"])
+            DispatchQueue.main.async { self.refreshStatus() }
+        }
     }
 
     @objc func openLog() {
@@ -582,37 +614,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: 状态刷新
 
     func refreshStatus() {
-        let running = serviceRunning()
-        let loaded = serviceLoaded()
-
-        var parts: [String] = []
-        parts.append(running ? "服务运行中" : (loaded ? "服务已停止" : "未安装服务"))
-
+        if refreshing { return }
+        refreshing = true
         let probeIP = config.ip.isEmpty ? cachedDeviceIP() : config.ip
-        if !probeIP.isEmpty {
-            parts.append(portOpen(probeIP, 17890) ? "音箱可达（\(probeIP)）" : "音箱未响应（\(probeIP)）")
+        workQueue.async {
+            let running = serviceRunning()
+            let loaded = serviceLoaded()
+            let reachable: Bool? = probeIP.isEmpty ? nil : portOpen(probeIP, 17890)
+            let logText = self.readLogTail()
+            DispatchQueue.main.async {
+                self.refreshing = false
+                var parts: [String] = [running ? "服务运行中" : (loaded ? "服务已停止" : "未安装服务")]
+                if let ok = reachable {
+                    parts.append(ok ? "音箱可达（\(probeIP)）" : "音箱未响应（\(probeIP)）")
+                }
+                self.statusLabel.stringValue = parts.joined(separator: " · ")
+                self.statusDot.textColor = running ? .systemGreen : .systemGray
+                if self.logView.string != logText {
+                    self.logView.string = logText
+                    self.logView.scrollToEndOfDocument(nil)
+                }
+            }
         }
-
-        statusLabel.stringValue = parts.joined(separator: " · ")
-        statusDot.textColor = running ? .systemGreen : .systemGray
-
-        tailLog()
     }
 
+    /// host 上次记住的设备 IP
     func cachedDeviceIP() -> String {
         let u = URL(fileURLWithPath: NSHomeDirectory() + "/.lx04_device_ip")
         return ((try? String(contentsOf: u, encoding: .utf8)) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func tailLog() {
-        guard let text = try? String(contentsOf: kLog, encoding: .utf8) else { return }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let tail = lines.suffix(12).joined(separator: "\n")
-        if logView.string != tail {
-            logView.string = tail
-            logView.scrollToEndOfDocument(nil)
-        }
+    /// 只读文件末尾，别整个读进来（日志会越滚越大）
+    func readLogTail() -> String {
+        guard let fh = try? FileHandle(forReadingFrom: kLog) else { return "" }
+        defer { try? fh.close() }
+        let size = (try? fh.seekToEnd()) ?? 0
+        let tailSize: UInt64 = 4096
+        let start = size > tailSize ? size - tailSize : 0
+        try? fh.seek(toOffset: start)
+        let data = fh.readDataToEndOfFile()
+        let text = String(data: data, encoding: .utf8) ?? ""
+        return text.split(separator: "\n", omittingEmptySubsequences: false)
+            .suffix(12).joined(separator: "\n")
     }
 
     func alert(_ title: String, _ body: String) {
