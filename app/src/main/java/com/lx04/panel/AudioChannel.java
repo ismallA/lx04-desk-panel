@@ -49,7 +49,8 @@ public class AudioChannel {
 
     private void acceptLoop() {
         try {
-            server = new ServerSocket(port);
+            // backlog 显式给大一点：重连频繁时不至于丢 SYN
+            server = new ServerSocket(port, 16);
             Log.i(TAG, "listening on " + port);
             while (running.get()) {
                 final Socket s = server.accept();
@@ -68,25 +69,38 @@ public class AudioChannel {
                     }
                 }
                 Log.i(TAG, "mac connected");
-                // 只读不写，用来感知对端关闭
-                try {
-                    InputStream in = s.getInputStream();
-                    while (in.read() != -1) {
-                        // ignore
+
+                // 每个连接单独开监控线程。以前是在 accept 线程里直接 read，
+                // 一旦对端半死（拔线/WiFi 掉）就永远卡住，新连接只能排队；
+                // 排满 backlog 后内核直接丢 SYN，Mac 侧 connect 超时。
+                Thread mon = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            InputStream in = s.getInputStream();
+                            while (in.read() != -1) {
+                                // 只读不写：唯一目的是感知对端关闭
+                            }
+                        } catch (IOException ignored) {
+                        } finally {
+                            boolean current;
+                            synchronized (lock) {
+                                current = (client == s);
+                                if (current) {
+                                    client = null;
+                                    out = null;
+                                }
+                            }
+                            try {
+                                s.close();
+                            } catch (IOException ignored) {
+                            }
+                            if (current) Log.i(TAG, "mac disconnected");
+                        }
                     }
-                } catch (IOException ignored) {
-                }
-                Log.i(TAG, "mac disconnected");
-                synchronized (lock) {
-                    if (client == s) {
-                        client = null;
-                        out = null;
-                    }
-                }
-                try {
-                    s.close();
-                } catch (IOException ignored) {
-                }
+                }, "audio-mon");
+                mon.setDaemon(true);
+                mon.start();
             }
         } catch (IOException e) {
             if (running.get()) Log.e(TAG, "accept failed", e);

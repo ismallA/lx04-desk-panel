@@ -68,7 +68,7 @@ public class ControlChannel {
 
     private void acceptLoop() {
         try {
-            server = new ServerSocket(port);
+            server = new ServerSocket(port, 16);
             Log.i(TAG, "listening on " + port);
             while (running.get()) {
                 final Socket s = server.accept();
@@ -84,8 +84,21 @@ public class ControlChannel {
                             new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8)), true);
                 }
                 notifyClient(true);
-                readLoop(s);
-                notifyClient(false);
+                // 读循环放到独立线程：accept 线程一旦被 read 卡住，
+                // 重连几次就会把 listen backlog 塞满，后续 connect 直接超时。
+                Thread reader = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        readLoop(s);
+                        boolean current;
+                        synchronized (writeLock) {
+                            current = (client == s);
+                        }
+                        if (current) notifyClient(false);
+                    }
+                }, "ctrl-read");
+                reader.setDaemon(true);
+                reader.start();
             }
         } catch (IOException e) {
             if (running.get()) Log.e(TAG, "accept failed", e);
