@@ -5,8 +5,13 @@ import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.app.Activity;
+import android.view.Window;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.Color;
+import android.app.Dialog;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,7 +19,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -46,6 +53,12 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     /** 用户手动按过"停止"就不自动续流；按"推流"后恢复。 */
     private boolean userStopped = false;
+
+    /** 亮度面板（-1 表示跟随系统）。窗口级亮度，不需要 WRITE_SETTINGS。 */
+    private static final String KEY_BRIGHTNESS = "panel_brightness";
+    private Dialog brightnessDialog;
+    private SeekBar brightnessBar;
+    private TextView brightnessValue;
     private long lastAutoStartAt = 0;
 
     private final Runnable ticker = new Runnable() {
@@ -116,6 +129,7 @@ public class MainActivity extends Activity {
         PanelService.ensureRunning(this);
         handler.postDelayed(ticker, 800);
 
+        applyBrightness(currentBrightness());
         ensureMicPermission();
     }
 
@@ -154,6 +168,24 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         clp.leftMargin = 16;
         bar.addView(connView, clp);
+
+        // 亮度入口：常驻前台时系统下拉面板拉不出来，所以自己做一格
+        TextView sunBtn = new TextView(this);
+        sunBtn.setText("☀");
+        sunBtn.setTextSize(19);
+        sunBtn.setTextColor(Theme.MUTED);
+        sunBtn.setGravity(Gravity.CENTER);
+        sunBtn.setPadding(18, 4, 4, 4);
+        sunBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (brightnessDialog == null) buildBrightnessSheet();
+                brightnessDialog.show();
+                syncBrightnessUi();
+            }
+        });
+        bar.addView(sunBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         root.addView(bar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -201,6 +233,187 @@ public class MainActivity extends Activity {
     private FrameLayout.LayoutParams matchBoth() {
         return new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+    }
+
+    // ---------------- 亮度 ----------------
+
+    /** 当前窗口亮度：-1 跟随系统，0..1 固定值。 */
+    private float currentBrightness() {
+        return QuotaPage.prefs(this).getFloat(KEY_BRIGHTNESS, -1f);
+    }
+
+    private void applyBrightness(float v) {
+        // ① 系统亮度：真正调背光，别的应用/桌面也跟着变（需要 WRITE_SETTINGS）
+        if (v >= 0 && Settings.System.canWrite(this)) {
+            try {
+                Settings.System.putInt(getContentResolver(),
+                        Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                int raw = Math.max(1, Math.round(v * 255f));
+                Settings.System.putInt(getContentResolver(),
+                        Settings.System.SCREEN_BRIGHTNESS, raw);
+            } catch (Exception ignored) {
+            }
+        }
+        // ② 窗口亮度兜底：没有写系统设置的权限时，至少让本应用看起来变了
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = v;
+        getWindow().setAttributes(lp);
+    }
+
+    /** 系统亮度当前值（0..255），拿不到就返回 -1。 */
+    private int systemBrightness() {
+        try {
+            return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private void saveBrightness(float v) {
+        QuotaPage.prefs(this).edit().putFloat(KEY_BRIGHTNESS, v).apply();
+    }
+
+    private void syncBrightnessUi() {
+        if (brightnessBar == null) return;
+        float v = currentBrightness();
+        if (v < 0) {
+            int sys = systemBrightness();
+            if (sys >= 0) {
+                brightnessValue.setText("跟随系统亮度（当前 " + Math.round(sys * 100f / 255f) + "%）");
+                brightnessValue.setTextColor(Theme.MUTED);
+                brightnessBar.setProgress(Math.round(sys * 100f / 255f));
+                brightnessBar.setEnabled(true);
+                return;
+            }
+        }
+        boolean auto = v < 0;
+        brightnessBar.setProgress(auto ? 80 : Math.round(v * 100));
+        brightnessBar.setEnabled(!auto);
+        if (brightnessValue != null) {
+            brightnessValue.setText(auto ? "跟随系统亮度" : (Math.round(v * 100) + "%"));
+            brightnessValue.setTextColor(auto ? Theme.MUTED : Theme.FG);
+        }
+    }
+
+    /**
+     * 常驻前台时系统状态栏下拉是拉不出来的，所以在应用内自己做一块亮度面板。
+     * 用窗口亮度（screenBrightness）而不是改系统设置：不需要 WRITE_SETTINGS，
+     * 退出应用也不影响系统。
+     *
+     * 用 Dialog 而不是往 content 里塞覆盖层 —— 覆盖层在 FrameLayout 里
+     * 量出来尺寸是 0，卡片会缩成一条。Dialog 自成窗口，尺寸最可控。
+     */
+    private void buildBrightnessSheet() {
+        brightnessDialog = new Dialog(this);
+        Window w = brightnessDialog.getWindow();
+        if (w != null) {
+            w.requestFeature(Window.FEATURE_NO_TITLE);
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.dimAmount = 0.65f;
+            w.setAttributes(lp);
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT);
+            w.setGravity(Gravity.CENTER);
+        }
+        // 打开它的那一下点击会被当成"点外部"，直接把对话框吃掉，所以关掉这个行为
+        brightnessDialog.setCanceledOnTouchOutside(false);
+
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setBackgroundColor(Color.TRANSPARENT);
+        wrap.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                brightnessDialog.dismiss();
+            }
+        });
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(Theme.CARD);
+        card.setPadding(44, 30, 44, 26);
+        card.setClickable(true);
+
+        TextView title = new TextView(this);
+        title.setText("亮度");
+        title.setTextSize(17);
+        title.setTextColor(Theme.FG);
+        card.addView(title);
+
+        brightnessValue = new TextView(this);
+        brightnessValue.setTextSize(12);
+        brightnessValue.setTextColor(Theme.MUTED);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        vlp.topMargin = 8;
+        card.addView(brightnessValue, vlp);
+
+        brightnessBar = new SeekBar(this);
+        brightnessBar.setMax(100);
+        brightnessBar.setPadding(0, 20, 0, 20);
+        brightnessBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                float v = Math.max(0.05f, progress / 100f);  // 别拖到全黑找不回来
+                applyBrightness(v);
+                saveBrightness(v);
+                syncBrightnessUi();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+            }
+        });
+        card.addView(brightnessBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = 12;
+
+        Button autoBtn = new Button(this);
+        autoBtn.setText("跟随系统");
+        autoBtn.setAllCaps(false);
+        autoBtn.setTextSize(13);
+        autoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyBrightness(-1f);
+                saveBrightness(-1f);
+                syncBrightnessUi();
+            }
+        });
+        row.addView(autoBtn);
+
+        Button closeBtn = new Button(this);
+        closeBtn.setText("关闭");
+        closeBtn.setAllCaps(false);
+        closeBtn.setTextSize(13);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                brightnessDialog.dismiss();
+            }
+        });
+        row.addView(closeBtn);
+        card.addView(row, rlp);
+
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(540,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        clp.gravity = Gravity.CENTER;
+        wrap.addView(card, clp);
+
+        brightnessDialog.setContentView(wrap);
     }
 
     private void switchTab(int idx) {

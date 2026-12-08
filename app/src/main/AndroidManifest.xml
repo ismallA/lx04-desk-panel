@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 开机自启：桌面起来之后再把自己拉起来 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 亮度：常驻前台时系统下拉面板拉不出来，应用内直接改系统亮度 -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <!-- 前台守护：把面板摁在前台，避免被"更多桌面"挤掉 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 

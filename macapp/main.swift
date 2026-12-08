@@ -157,7 +157,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var logView: NSTextView!
     var timer: Timer?
 
+    var statusItem: NSStatusItem!
+
+    /// 右上角菜单栏常驻图标：点一下能回到设置窗口，也能直接重启/停止服务
+    func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = "◧"
+        statusItem.button?.toolTip = "LX04 Panel"
+
+        let menu = NSMenu()
+        let open = NSMenuItem(title: "打开设置…", action: #selector(showWindow), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+        menu.addItem(NSMenuItem.separator())
+
+        let restart = NSMenuItem(title: "重启服务", action: #selector(startService), keyEquivalent: "")
+        restart.target = self
+        menu.addItem(restart)
+
+        let stop = NSMenuItem(title: "停止服务", action: #selector(stopService), keyEquivalent: "")
+        stop.target = self
+        menu.addItem(stop)
+        menu.addItem(NSMenuItem.separator())
+
+        let quit = NSMenuItem(title: "退出 LX04 Panel", action: #selector(quitApp), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+
+        statusItem.menu = menu
+    }
+
+    @objc func showWindow() {
+        if window == nil { buildUI() }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        refreshStatus()
+    }
+
+    @objc func quitApp() {
+        NSApp.terminate(nil)
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        setupStatusItem()
         buildUI()
         loadConfigIntoUI()
         refreshStatus()
@@ -167,7 +209,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    // 点红叉只收进菜单栏，真正退出走菜单（应用菜单 / 状态栏菜单）
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+
+    // 点 Dock 图标时把窗口找回来
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showWindow() }
+        return true
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        return false
+    }
 
     // MARK: UI
 
@@ -183,6 +237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
         window.title = "LX04 Panel 设置"
+        // 关键：默认 isReleasedWhenClosed = true，窗口一关就被释放，
+        // 但我们的 window 引用还在 → 再次 makeKeyAndOrderFront 直接 SIGSEGV。
+        window.isReleasedWhenClosed = false
         window.center()
 
         let root = NSStackView()
