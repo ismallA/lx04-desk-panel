@@ -32,6 +32,10 @@ import icons
 from audio_out import Speaker
 from mic_dsp import MicDSP
 
+# 供 Mac 端设置面板读取的运行状态（不做 TCP 探测：音箱的通道是单客户端，
+# 任何探测连接都会把 host 自己的连接踢掉）
+STATUS_PATH = os.path.expanduser("~/.lx04_status.json")
+
 AUDIO_PORT = 17890
 CTRL_PORT = 17891
 
@@ -48,6 +52,7 @@ class Host:
         self.serial = args.serial
         self.connect_host = "127.0.0.1"   # WiFi 模式下是设备局域网 IP
         self.mode = "usb"                 # "wifi" | "usb"
+        self.audio_ok = False
         self._last_probe = 0.0
         self.dry_run = args.dry_run
         self.level = args.log_level
@@ -443,6 +448,7 @@ class Host:
 
             s.settimeout(10)
             log("音频通道已连接（48k stereo → 单声道人声）")
+            self.audio_ok = True
             total = 0
             try:
                 while not self.stop_event.is_set():
@@ -458,6 +464,7 @@ class Host:
             except OSError as e:
                 log("音频通道断开: %s" % e)
             finally:
+                self.audio_ok = False
                 try:
                     s.close()
                 except OSError:
@@ -484,6 +491,29 @@ class Host:
             except Exception as e:
                 log("应用监视异常: %s" % e)
             if self.stop_event.wait(8):
+                break
+
+    def write_status(self) -> None:
+        """把运行状态写给 Mac 端设置面板，避免它用 TCP 探测（会踢掉我们的连接）。"""
+        try:
+            d = {
+                "ts": int(time.time()),
+                "ctrl": self.ctrl_sock is not None,
+                "audio": self.audio_ok,
+                "mode": self.mode,
+                "host": self.connect_host,
+            }
+            tmp = STATUS_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, STATUS_PATH)
+        except OSError:
+            pass
+
+    def status_loop(self) -> None:
+        while not self.stop_event.is_set():
+            self.write_status()
+            if self.stop_event.wait(5):
                 break
 
     def quota_loop(self) -> None:
@@ -518,6 +548,7 @@ class Host:
             threading.Thread(target=self.apps_loop, name="apps", daemon=True),
             threading.Thread(target=self.quota_loop, name="quota", daemon=True),
             threading.Thread(target=self.forward_loop, name="forward", daemon=True),
+            threading.Thread(target=self.status_loop, name="status", daemon=True),
         ]
         if not self.args.no_audio:
             threads.append(threading.Thread(target=self.audio_loop, name="audio", daemon=True))

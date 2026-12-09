@@ -22,7 +22,7 @@
 
 ```bash
 # 1) 音箱：装 APK（Release 里下，不用编译）
-adb install -r lx04-panel-v0.1.6.apk
+adb install -r lx04-panel-v0.1.7.apk
 adb shell appops set com.lx04.panel WRITE_SETTINGS allow   # 亮度需要
 adb shell am start -n com.lx04.panel/.MainActivity          # 先手动跑一次，否则收不到开机广播
 
@@ -43,7 +43,7 @@ adb shell am start -n com.lx04.panel/.MainActivity          # 先手动跑一次
 从 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下载 `lx04-panel-vX.Y.Z.apk`：
 
 ```bash
-adb install -r lx04-panel-v0.1.6.apk
+adb install -r lx04-panel-v0.1.7.apk
 adb shell appops set com.lx04.panel WRITE_SETTINGS allow
 adb shell am start -n com.lx04.panel/.MainActivity
 ```
@@ -274,6 +274,21 @@ adb shell dumpsys battery | grep -E "AC powered|USB powered"
 **装新版本报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`**
 
 正常情况不会 —— CI 用固定密钥签名。只有你自己本地编译过（用另一把 debug key）才会冲突，`adb uninstall com.lx04.panel` 后重装。
+
+**面板状态在「推流中 / 未连接」之间来回跳**
+
+先看 host 日志里音频连接是不是每秒重连一次：
+
+```bash
+tail -f ~/Library/Logs/lx04-host.log | grep 音频通道
+```
+
+如果反复出现「已连接（累计 ~165 KB）→ 断开」，说明有**第三方在探测端口**。
+
+音箱的控制/音频通道是**单客户端**设计：新连接进来会把旧客户端踢掉。所以任何外部
+`nc -z` / 端口扫描 / 监控探活都会把 host 正在用的连接打断。Mac 设置面板早期就是
+每 3 秒探一次端口，导致状态一直跳 —— 现在改成读 host 写的 `~/.lx04_status.json`，
+不再自己连端口。
 
 **应用图标不更新 / 新装的 App 不出现**
 

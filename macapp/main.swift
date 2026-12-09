@@ -616,22 +616,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func refreshStatus() {
         if refreshing { return }
         refreshing = true
-        let probeIP = config.ip.isEmpty ? cachedDeviceIP() : config.ip
         workQueue.async {
             let running = serviceRunning()
             let loaded = serviceLoaded()
-            // 17891 = 控制通道（能连上说明面板活着）。17890 是音频口，
-            // 反复重连时 accept 队列可能塞满，用它判断会误报"未响应"。
-            let reachable: Bool? = probeIP.isEmpty
-                ? nil
-                : (portOpen(probeIP, 17891) || portOpen(probeIP, 17890))
+            let st = self.readStatusFile()
             let logText = self.readLogTail()
             DispatchQueue.main.async {
                 self.refreshing = false
                 var parts: [String] = [running ? "服务运行中" : (loaded ? "服务已停止" : "未安装服务")]
-                if let ok = reachable {
-                    parts.append(ok ? "音箱可达（\(probeIP)）" : "音箱未响应（\(probeIP)）")
+
+                // 状态来自 host 自己写的 ~/.lx04_status.json。
+                // 不能自己开 TCP 去探端口：音箱的通道是单客户端，
+                // 探测连接会把 host 正连着的通道踢掉，导致面板状态一直跳。
+                if let st = st, let ts = st["ts"] as? Int,
+                   Int(Date().timeIntervalSince1970) - ts < 30 {
+                    let ctrl = (st["ctrl"] as? Bool) ?? false
+                    let audio = (st["audio"] as? Bool) ?? false
+                    let mode = (st["mode"] as? String) ?? ""
+                    let host = (st["host"] as? String) ?? ""
+                    var bits: [String] = [ctrl ? "控制通道已连接" : "控制通道未连接"]
+                    if audio { bits.append("音频推流中") }
+                    if !mode.isEmpty {
+                        bits.append(mode == "wifi" ? "WiFi \(host)" : "USB")
+                    }
+                    parts.append(bits.joined(separator: " · "))
+                } else if running {
+                    parts.append("host 还没上报状态")
                 }
+
                 self.statusLabel.stringValue = parts.joined(separator: " · ")
                 self.statusDot.textColor = running ? .systemGreen : .systemGray
                 if self.logView.string != logText {
@@ -640,6 +652,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    /// host 每 5 秒写一次：{ts, ctrl, audio, mode, host}
+    func readStatusFile() -> [String: Any]? {
+        let u = URL(fileURLWithPath: NSHomeDirectory() + "/.lx04_status.json")
+        guard let d = try? Data(contentsOf: u),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+            return nil
+        }
+        return o
     }
 
     /// host 上次记住的设备 IP
