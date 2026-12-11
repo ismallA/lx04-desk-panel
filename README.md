@@ -242,19 +242,25 @@ adb shell appops set com.lx04.panel WRITE_SETTINGS allow
 
 ## 常见问题
 
-**怎么用 Siri（Mac mini 没有内置麦克风）**
+**怎么让 Siri 用上音箱的麦克风**
 
-Mac 设置面板常驻在菜单栏，**按一下 F5** 就会唤起 Siri —— Siri 用的是系统默认输入
-（BlackHole），也就是 LX04 的麦克风。说完它自己判断结束。
+Mac mini 没有内置麦克风，系统里唯一的输入设备是 BlackHole —— 而 **Siri 不接受
+`transport = Virtual` 的设备**，会直接报「无法使用 Siri，请使用麦克风」
+（日志里是 `SiriUIDismissalReasonNoValidMicrophone`）。
 
-前提：音箱上「推流」开着（或勾「开机自启」）。没推流时按 F5 会弹提示，
-因为 Siri 只会听到静音。
+Mac 设置面板启动时会自动把 BlackHole 包一层**聚合设备**（名字 `LX04 Mic`），
+transport 变成 `Aggregate`，Siri 就认了，并自动把它设为默认输入：
 
-不想用 F5 可以改 `macapp/main.swift` 里的 `kVK_F5`，或者直接在菜单栏 ◧ 里点
-「对讲（F5）→ 唤起 Siri」。
+```
+BlackHole 2ch   transport = Virtual     → Siri 拒绝
+LX04 Mic        transport = Aggregate   → Siri 正常录音
+```
 
-> 顺带一句：不建议打开系统的「嘿 Siri」。BlackHole 是全局默认输入，开了之后
-> Siri 会一直听音箱所在房间的声音（电视、音乐都可能误触发）。
+这个聚合设备由 App 自动创建（删掉也会重建），不需要手动操作。之后正常唤起 Siri
+（菜单栏 Siri 图标 / 系统快捷键）即可，Siri 听到的就是 LX04 的麦克风。
+
+> 前提是音箱「推流」开着；没推流时 Siri 听到的是静音。
+> 不建议开「嘿 Siri」：BlackHole 是全局默认输入，会一直听音箱所在房间的声音。
 
 **Siri / 会议软件听不到声音，但面板显示「推流中」**
 

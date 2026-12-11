@@ -9,6 +9,7 @@
 
 import Cocoa
 import Carbon
+import CoreAudio
 
 let kLabel = "com.ismall.lx04-host"
 let kAppDir = FileManager.default.homeDirectoryForCurrentUser
@@ -112,6 +113,86 @@ func secretStatus(_ url: URL) -> String {
     return "已配置（\(t.count) 字符）"
 }
 
+
+// MARK: - 虚拟麦克风
+
+/// Siri 不接受 transport=Virtual 的设备（日志里是 SiriUIDismissalReasonNoValidMicrophone）。
+/// 把 BlackHole 包一层「聚合设备」，transport 变成 Aggregate，Siri 就认了。
+let kVoiceMicName = "LX04 Mic"
+let kVoiceMicUID = "com.ismall.lx04.mic.aggregate"
+
+func caDevice(named target: String) -> AudioDeviceID? {
+    var addr = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDevices,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject),
+                                         &addr, 0, nil, &size) == noErr else { return nil }
+    var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject),
+                                     &addr, 0, nil, &size, &ids) == noErr else { return nil }
+    for id in ids where caName(of: id) == target { return id }
+    return nil
+}
+
+func caName(of id: AudioDeviceID) -> String? {
+    var addr = AudioObjectPropertyAddress(
+        mSelector: kAudioObjectPropertyName,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+    var name: CFString = "" as CFString
+    var size = UInt32(MemoryLayout<CFString>.size)
+    guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &name) == noErr else { return nil }
+    return name as String
+}
+
+func caUID(of id: AudioDeviceID) -> String? {
+    var addr = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyDeviceUID,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+    var s: CFString = "" as CFString
+    var size = UInt32(MemoryLayout<CFString>.size)
+    guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &s) == noErr else { return nil }
+    return s as String
+}
+
+func setDefaultInput(_ id: AudioDeviceID) {
+    var addr = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+    var dev = id
+    _ = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil,
+                                   UInt32(MemoryLayout<AudioDeviceID>.size), &dev)
+}
+
+/// 返回 nil 表示成功，否则返回错误描述
+func ensureVoiceMic() -> String? {
+    if let existing = caDevice(named: kVoiceMicName) {
+        setDefaultInput(existing)
+        return nil
+    }
+    guard let bh = caDevice(named: "BlackHole 2ch"), let bhUID = caUID(of: bh) else {
+        return "没找到 BlackHole 2ch，先装一下虚拟声卡"
+    }
+    let desc: [String: Any] = [
+        kAudioAggregateDeviceNameKey as String: kVoiceMicName,
+        kAudioAggregateDeviceUIDKey as String: kVoiceMicUID,
+        kAudioAggregateDeviceIsPrivateKey as String: 0,
+        kAudioAggregateDeviceIsStackedKey as String: 0,
+        kAudioAggregateDeviceSubDeviceListKey as String: [
+            [kAudioSubDeviceUIDKey as String: bhUID]
+        ],
+    ]
+    var agg = AudioDeviceID(0)
+    let st = AudioHardwareCreateAggregateDevice(desc as CFDictionary, &agg)
+    if st != noErr { return "创建聚合麦克风失败（\(st)）" }
+    setDefaultInput(agg)
+    return nil
+}
+
 // MARK: - 配置
 
 struct Config {
@@ -176,8 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var refreshing = false
 
     var statusItem: NSStatusItem!
-    var hotKeyRef: EventHotKeyRef?
-    var hotKeyHandler: EventHandlerRef?
+    var voiceMicError: String?
+
 
     /// 右上角菜单栏常驻图标：点一下能回到设置窗口，也能直接重启/停止服务
     func setupStatusItem() {
@@ -186,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "LX04 Panel"
 
         let menu = NSMenu()
-        let ptt = NSMenuItem(title: "对讲（F5）→ 唤起 Siri", action: #selector(talkToSiri), keyEquivalent: "")
+        let ptt = NSMenuItem(title: "唤起 Siri", action: #selector(talkToSiri), keyEquivalent: "")
         ptt.target = self
         menu.addItem(ptt)
         menu.addItem(NSMenuItem.separator())
@@ -210,25 +291,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(quit)
 
         statusItem.menu = menu
-    }
-
-    /// 全局热键 F5：按一下就让 Siri 开始听。
-    /// 用 Carbon 的 RegisterEventHotKey —— 不需要辅助功能权限，也不受当前前台应用影响。
-    func installPushToTalk() {
-        let hotKeyID = EventHotKeyID(signature: OSType(0x4C583034), id: 1)  // 'LX04'
-        let st = RegisterEventHotKey(UInt32(kVK_F5), 0, hotKeyID,
-                                     GetApplicationEventTarget(), 0, &hotKeyRef)
-        if st != noErr {
-            print("注册热键失败: \(st)")
-        }
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
-                                 eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ -> OSStatus in
-            DispatchQueue.main.async {
-                (NSApp.delegate as? AppDelegate)?.talkToSiri()
-            }
-            return noErr
-        }, 1, &spec, nil, &hotKeyHandler)
     }
 
     /// 唤起 Siri。Siri 用的是系统默认输入（BlackHole），也就是 LX04 的麦克风。
@@ -257,8 +319,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        voiceMicError = ensureVoiceMic()
         setupStatusItem()
-        installPushToTalk()
         buildUI()
         loadConfigIntoUI()
         refreshStatus()
@@ -688,6 +750,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     parts.append("host 还没上报状态")
                 }
 
+                if let err = self.voiceMicError {
+                    parts.append(err)
+                } else {
+                    parts.append("麦克风 \(kVoiceMicName)")
+                }
                 self.statusLabel.stringValue = parts.joined(separator: " · ")
                 self.statusDot.textColor = running ? .systemGreen : .systemGray
                 if self.logView.string != logText {
