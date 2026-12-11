@@ -22,7 +22,7 @@
 
 ```bash
 # 1) 音箱：装 APK（Release 里下，不用编译）
-adb install -r lx04-panel-v0.1.7.apk
+adb install -r lx04-panel-v0.1.8.apk
 adb shell appops set com.lx04.panel WRITE_SETTINGS allow   # 亮度需要
 adb shell am start -n com.lx04.panel/.MainActivity          # 先手动跑一次，否则收不到开机广播
 
@@ -43,7 +43,7 @@ adb shell am start -n com.lx04.panel/.MainActivity          # 先手动跑一次
 从 [Releases](https://github.com/ismallA/lx04-desk-panel/releases) 下载 `lx04-panel-vX.Y.Z.apk`：
 
 ```bash
-adb install -r lx04-panel-v0.1.7.apk
+adb install -r lx04-panel-v0.1.8.apk
 adb shell appops set com.lx04.panel WRITE_SETTINGS allow
 adb shell am start -n com.lx04.panel/.MainActivity
 ```
