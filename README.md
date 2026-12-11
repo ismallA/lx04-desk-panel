@@ -59,6 +59,31 @@ adb shell am start -n com.lx04.panel/.MainActivity
   adb install -r app/build/outputs/apk/debug/app-debug.apk
   ```
 
+### WiFi ADB（不插数据线也能装 APK）
+
+这台设备的官改固件在 `/vendor/build.prop` 里写死了 `service.adb.tcp.port=5555`，
+**开机 adbd 就监听 TCP，重启也不会丢**，所以装包、跑命令都不需要数据线：
+
+```bash
+adb connect 192.168.8.56:5555
+adb -s 192.168.8.56:5555 install -r lx04-panel-v0.1.8.apk
+```
+
+仓库里有个小工具封装了常用操作（IP 自动取 `~/.lx04_device_ip`）：
+
+```bash
+./scripts/adb_wifi.sh                    # 连接
+./scripts/adb_wifi.sh install x.apk      # 装 APK
+./scripts/adb_wifi.sh shell "pm list packages | grep lx04"
+./scripts/adb_wifi.sh reboot
+```
+
+> ⚠️ 5555 对整个局域网开放，且该固件没有开 adb 授权校验 —— 同一网段的人都能拿到
+> root shell。只在可信网络里用；换到公共网络记得 `adb disconnect` 或关掉 WiFi。
+
+注意这跟面板自己的 **WiFi 直连**（17890/17891）是两回事：面板不走 adb，
+adb-over-WiFi 只用来装包和调试。
+
 ### Mac 端（DMG / 脚本二选一）
 
 **A. App（推荐）** —— Release 里下 `LX04Panel-x.y.z.dmg`，拖进「应用程序」打开：
