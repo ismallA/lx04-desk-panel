@@ -8,6 +8,7 @@
 // 纯 AppKit、程序化 UI，无第三方依赖，用 swiftc 直接编译成 .app。
 
 import Cocoa
+import Carbon
 
 let kLabel = "com.ismall.lx04-host"
 let kAppDir = FileManager.default.homeDirectoryForCurrentUser
@@ -175,6 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var refreshing = false
 
     var statusItem: NSStatusItem!
+    var hotKeyRef: EventHotKeyRef?
+    var hotKeyHandler: EventHandlerRef?
 
     /// 右上角菜单栏常驻图标：点一下能回到设置窗口，也能直接重启/停止服务
     func setupStatusItem() {
@@ -183,6 +186,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "LX04 Panel"
 
         let menu = NSMenu()
+        let ptt = NSMenuItem(title: "对讲（F5）→ 唤起 Siri", action: #selector(talkToSiri), keyEquivalent: "")
+        ptt.target = self
+        menu.addItem(ptt)
+        menu.addItem(NSMenuItem.separator())
+
         let open = NSMenuItem(title: "打开设置…", action: #selector(showWindow), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
@@ -204,6 +212,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
     }
 
+    /// 全局热键 F5：按一下就让 Siri 开始听。
+    /// 用 Carbon 的 RegisterEventHotKey —— 不需要辅助功能权限，也不受当前前台应用影响。
+    func installPushToTalk() {
+        let hotKeyID = EventHotKeyID(signature: OSType(0x4C583034), id: 1)  // 'LX04'
+        let st = RegisterEventHotKey(UInt32(kVK_F5), 0, hotKeyID,
+                                     GetApplicationEventTarget(), 0, &hotKeyRef)
+        if st != noErr {
+            print("注册热键失败: \(st)")
+        }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                                 eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ -> OSStatus in
+            DispatchQueue.main.async {
+                (NSApp.delegate as? AppDelegate)?.talkToSiri()
+            }
+            return noErr
+        }, 1, &spec, nil, &hotKeyHandler)
+    }
+
+    /// 唤起 Siri。Siri 用的是系统默认输入（BlackHole），也就是 LX04 的麦克风。
+    @objc func talkToSiri() {
+        let audio = (readStatusFile()?["audio"] as? Bool) ?? false
+        if !audio {
+            // 没在推流 Siri 会听到静音，先提示一句
+            let a = NSAlert()
+            a.messageText = "面板没有在推流"
+            a.informativeText = "音箱上点「推流」，或勾选「开机自启」，Siri 才能听到声音。"
+            a.addButton(withTitle: "知道了")
+            a.runModal()
+        }
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Siri.app"))
+    }
+
     @objc func showWindow() {
         if window == nil { buildUI() }
         window.makeKeyAndOrderFront(nil)
@@ -217,6 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         setupStatusItem()
+        installPushToTalk()
         buildUI()
         loadConfigIntoUI()
         refreshStatus()
