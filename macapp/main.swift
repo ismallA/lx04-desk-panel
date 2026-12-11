@@ -253,7 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 700),
                           styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
-        window.title = "LX04 Panel 设置"
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"
+        window.title = "LX04 Panel 设置 · v\(ver)"
         // 关键：默认 isReleasedWhenClosed = true，窗口一关就被释放，
         // 但我们的 window 引用还在 → 再次 makeKeyAndOrderFront 直接 SIGSEGV。
         window.isReleasedWhenClosed = false
@@ -267,7 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // ---- 标题 ----
         root.addArrangedSubview(label("LX04 桌面面板 · Mac 端", size: 18, bold: true))
-        root.addArrangedSubview(label("音箱是 APK，Mac 这边负责推应用列表、图标、余额和麦克风。",
+        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"
+        root.addArrangedSubview(label("音箱是 APK，Mac 这边负责推应用列表、图标、余额和麦克风。（v\(appVer)）",
                                       size: 11, color: .secondaryLabelColor))
 
         root.addArrangedSubview(NSBox.separator())
