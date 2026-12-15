@@ -18,6 +18,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       # GitHub 的 ubuntu runner 已预装 Android SDK；不要再装 setup-android
       # （它会去拉已废弃的 tools 包，直接报 Failed to find package 'tools'）
