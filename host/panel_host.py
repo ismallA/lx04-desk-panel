@@ -305,7 +305,8 @@ class Host:
         self._usage_at = now
         return payload
 
-    def push_quota(self) -> None:
+    def push_quota(self) -> bool:
+        """查询并推送额度。返回 True 表示查询成功（用于决定下次轮询间隔）。"""
         try:
             info = quota.fetch_balance()
         except Exception as e:
@@ -314,7 +315,7 @@ class Host:
             reason = "no_key" if "未设置" in str(e) else "error"
             self.send({"type": "quota", "balance": "", "available": False,
                        "reason": reason, "updated": time.strftime("%H:%M")})
-            return
+            return False
         usage = self.usage_cached()
         self.send({
             "type": "quota",
@@ -325,6 +326,7 @@ class Host:
             "updated": time.strftime("%H:%M"),
         })
         log("额度: %s %s (available=%s)" % (info["balance"], info["currency"], info["available"]))
+        return True
 
     # ---------- 动作 ----------
 
@@ -517,11 +519,14 @@ class Host:
                 break
 
     def quota_loop(self) -> None:
+        wait = self.args.interval
         while not self.stop_event.is_set():
-            if self.stop_event.wait(self.args.interval):
+            if self.stop_event.wait(wait):
                 break
             if self.ctrl_sock is not None:
-                self.push_quota()
+                ok = self.push_quota()
+                # 查询失败时缩短重试间隔（DNS/网络抖动恢复后尽快推给面板）
+                wait = self.args.interval if ok else self.args.retry
 
     # ---------- 入口 ----------
 
@@ -595,6 +600,7 @@ def main() -> int:
     p.add_argument("--adb", default="adb", help="adb 路径")
     p.add_argument("--serial", default="", help="设备序列号（多设备时用）")
     p.add_argument("--interval", type=int, default=300, help="额度轮询秒数，默认 300")
+    p.add_argument("--retry", type=int, default=30, help="额度查询失败后的重试秒数，默认 30")
     p.add_argument("--audio-device", default="BlackHole", help="输出设备名关键字")
     p.add_argument("--no-audio", action="store_true", help="只跑控制通道")
     p.add_argument("--audio-stdout", action="store_true", help="PCM 写 stdout 而不是声卡")
